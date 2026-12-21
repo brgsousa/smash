@@ -27,6 +27,10 @@ O arquivo `smash-v1.6.apk` fica na raiz do projeto. Para atualizar o jogo
 mantendo o nickname e a pontuação, use a mesma chave de assinatura da
 instalação anterior.
 
+Para gerar a versão de PC no Linux, abra **Tarefas → Executar Tarefa** e
+selecione **Gerar ZIP portátil para Windows x64**. Veja os pré-requisitos no
+[README](README.md#gerar-o-pacote-windows-no-linux).
+
 ## 4. Continuar com o Codex
 - Abra a extensão do Codex no VS Code, entre com sua conta ChatGPT Plus
   e peça as alterações em português mesmo.
@@ -37,5 +41,5 @@ instalação anterior.
 
 ## 5. Ao lançar uma versão nova
 Atualize `versionCode` e `versionName` em `app/build.gradle` e os valores
-correspondentes em `build-manual.sh`, incluindo o nome do APK.
+correspondentes em `build-manual.sh`, incluindo o nome do APK. Mantenha também `VERSION` e `VERSION_CODE` em `Game.java` sincronizados.
 Todos os celulares precisam usar a mesma versão para jogar em rede.

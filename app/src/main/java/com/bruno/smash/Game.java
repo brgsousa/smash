@@ -27,6 +27,7 @@ public class Game {
         "Míssil teleguiado + Mina terrestre", "Arco elétrico + Pulso EMP"};
     public static final String[][] POWER_NAMES = {
         {"SERRA", "TURBO"}, {"MARTELO", "ONDA"}, {"MÍSSIL", "MINA"}, {"ARCO", "EMP"}};
+    public static final float HAMMER_RADIUS = 175f;
     public static final float[] TYPE_HP = {125f, 150f, 105f, 110f};
     public static final float[] TYPE_SPEED = {355f, 295f, 335f, 345f};
     public static final float[] TYPE_MASS = {1.1f, 1.5f, 1.0f, 1.0f};
@@ -452,7 +453,7 @@ public class Game {
                     for (Robot o : robots) {
                         if (o == null || !o.alive || o == r) continue;
                         float d = (float) Math.hypot(o.x - r.x, o.y - r.y);
-                        if (d < 175f) {
+                        if (d < HAMMER_RADIUS) {
                             float dmg = 17f * (1f - d / 260f);
                             damage(o, dmg, r.slot);
                             float nx = (o.x - r.x) / Math.max(1, d), ny = (o.y - r.y) / Math.max(1, d);

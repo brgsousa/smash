@@ -3,3 +3,4 @@ app/build/
 .gradle/
 local.properties
 *.apk
+/smash-v*-windows-x64.zip

@@ -8,6 +8,14 @@
       "args": ["./build-manual.sh"],
       "group": { "kind": "build", "isDefault": true },
       "problemMatcher": []
+    },
+    {
+      "label": "Gerar ZIP portátil para Windows x64",
+      "type": "process",
+      "command": "bash",
+      "args": ["./build-windows.sh"],
+      "group": "build",
+      "problemMatcher": []
     }
   ]
 }

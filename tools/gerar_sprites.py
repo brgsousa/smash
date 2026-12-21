@@ -4,7 +4,7 @@ import math, os, random
 from PIL import Image, ImageDraw, ImageFilter
 
 random.seed(42)
-OUT = os.path.expanduser("~/workspace/smash/app/src/main/res/drawable-nodpi")
+OUT = os.path.join(os.path.dirname(__file__), "../app/src/main/res/drawable-nodpi")
 os.makedirs(OUT, exist_ok=True)
 S = 256  # sprite size, robo aponta para CIMA (norte); rotacionado no jogo
 COLORS = [(220, 40, 40), (40, 110, 240), (40, 190, 80), (245, 190, 30)]  # vermelho azul verde amarelo
@@ -43,7 +43,7 @@ def scratches(img, n=26):
         d.line([(x, y), (x + ln * math.cos(a), y + ln * math.sin(a))],
                fill=(255, 255, 255, random.randint(25, 70)), width=1)
 
-def robot(tipo, cor):
+def robot(tipo, cor, sem_arma=False):
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     d = ImageDraw.Draw(img, "RGBA")
     accent = COLORS[cor]
@@ -74,6 +74,8 @@ def robot(tipo, cor):
         d.ellipse([cx - 7, 214, cx + 7, 226], fill=(12, 12, 14, 255))
     for x, y in [(70, 56), (186, 56), (70, 202), (186, 202)]:
         bolt(d, x, y)
+    if sem_arma:
+        return img
     # arma caracteristica
     if tipo == 0:  # TRITURADOR: serra frontal
         cx, cy, r = 128, 34, 40
@@ -182,4 +184,6 @@ for i in range(0, 512, 42):
 r = robot(0, 0).resize((430, 430))
 icon.alpha_composite(r, (41, 18))
 icon.save(os.path.join(OUT, "ic_launcher.png"))
+for c in range(4):
+    robot(1, c, sem_arma=True).save(os.path.join(OUT, f"hammer_base_{c}.png"))
 print("sprites OK:", sorted(os.listdir(OUT)))

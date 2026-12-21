@@ -1,37 +1,8 @@
 package com.bruno.smash;
 
-import android.app.Activity;
-import android.app.AlertDialog;
-import android.bluetooth.BluetoothAdapter;
-import android.content.ClipData;
-import android.content.ClipboardManager;
-import android.content.Context;
-import android.content.SharedPreferences;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
-import android.graphics.Canvas;
-import android.graphics.Color;
-import android.graphics.LinearGradient;
-import android.graphics.LightingColorFilter;
-import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.RectF;
-import android.graphics.Shader;
-import android.graphics.Typeface;
-import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.provider.Settings;
-import android.text.InputFilter;
+import android.graphics.*;
 import android.view.MotionEvent;
-import android.view.View;
-import android.view.WindowManager;
-import android.widget.EditText;
-import android.widget.Toast;
-
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileWriter;
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -45,16 +16,13 @@ import java.util.Random;
 import java.util.UUID;
 
 /** S.M.A.S.H. — briga de robôs em arena, multiplayer na rede local (LAN). */
-public class MainActivity extends Activity implements Net.Listener {
+public class MainActivity extends Platform implements Net.Listener {
     private enum Screen { MENU, SCAN, LOBBY, TRAIN_SETUP, GAME, SCORE }
 
     private Game game;
     private Net net;
     private Audio audio;
     private GameView view;
-    private SharedPreferences prefs;
-    private final Handler ui = new Handler(Looper.getMainLooper());
-
     private Screen screen = Screen.MENU;
     private String playerName = "Jogador";
     /** ID único de instalação deste celular (UUID gerado na primeira abertura
@@ -91,12 +59,7 @@ public class MainActivity extends Activity implements Net.Listener {
     private float joyX = 0, joyY = 0;
     private boolean pressP1 = false, pressP2 = false;
 
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        instalarRegistroDeErro();
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        prefs = getSharedPreferences("smash", MODE_PRIVATE);
+    @Override void initialize() {
         playerName = prefs.getString("nome", "Jogador");
         myType = Game.clampType(prefs.getInt("robo", 0));
         carregarPontuacao();
@@ -107,15 +70,10 @@ public class MainActivity extends Activity implements Net.Listener {
         audio.muted = prefs.getBoolean("mudo", false);
         view = new GameView(this);
         setContentView(view);
-        hideSystemUi();
-        // v1.4: na primeira abertura (instalação nova ou primeira vez nesta
-        // versão) pede o nickname antes de qualquer outra coisa; a flag só é
-        // marcada ao confirmar, então nas próximas aberturas não pede de novo.
-        // O aviso de erro anterior, se houver, espera a confirmação do nome.
+
         if (Nickname.devePedir(prefs.getBoolean("nome_escolhido", false)))
-            ui.postDelayed(this::pedirNicknamePrimeiraVez, 400);
-        else
-            ui.postDelayed(this::mostrarErroAnteriorSeHouver, 700);
+            ui.postDelayed(this::pedirNicknamePrimeiraVez, DESKTOP ? 0 : 400);
+        else ui.postDelayed(this::mostrarErroAnteriorSeHouver, 700);
     }
 
     /** Grava o primeiro erro da sessão em arquivo interno, para o Bruno poder
@@ -134,45 +92,6 @@ public class MainActivity extends Activity implements Net.Listener {
         } catch (Exception ignored) {}
     }
 
-    private void instalarRegistroDeErro() {
-        final Thread.UncaughtExceptionHandler anterior = Thread.getDefaultUncaughtExceptionHandler();
-        Thread.setDefaultUncaughtExceptionHandler((thread, erro) -> {
-            registrarErro("crash (thread " + thread.getName() + ")", erro);
-            if (anterior != null) anterior.uncaughtException(thread, erro);
-        });
-    }
-
-    private void mostrarErroAnteriorSeHouver() {
-        try {
-            File f = new File(getFilesDir(), "ultimo_erro.txt");
-            if (!f.exists() || f.length() == 0) return;
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            FileInputStream in = new FileInputStream(f);
-            byte[] buf = new byte[4096]; int n;
-            while ((n = in.read(buf)) > 0 && baos.size() < 60000) baos.write(buf, 0, n);
-            in.close();
-            final String erro = baos.toString("UTF-8");
-            String[] linhas = erro.split("\n");
-            StringBuilder resumo = new StringBuilder();
-            for (int i = 0; i < Math.min(7, linhas.length); i++) resumo.append(linhas[i]).append("\n");
-            new AlertDialog.Builder(this)
-                .setTitle("Registrei um erro na sessão anterior")
-                .setMessage("Se o jogo fechou sozinho, toque em COPIAR ERRO e cole o texto na conversa "
-                    + "com a Muse para eu corrigir.\n\n" + resumo)
-                .setPositiveButton("COPIAR ERRO", (d, w) -> {
-                    try {
-                        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                        cm.setPrimaryClip(ClipData.newPlainText("erro S.M.A.S.H.", erro));
-                        Toast.makeText(this, "Erro copiado! Cole na conversa com a Muse.", Toast.LENGTH_LONG).show();
-                    } catch (Exception ignored) {}
-                    f.delete(); hideSystemUi();
-                })
-                .setNegativeButton("FECHAR", (d, w) -> { f.delete(); hideSystemUi(); })
-                .setOnCancelListener(d -> { f.delete(); hideSystemUi(); })
-                .show();
-        } catch (Exception ignored) {}
-    }
-
     /** String.repeat só existe no Android 13+; este funciona em qualquer versão. */
     private static String repetir(String s, int vezes) {
         StringBuilder sb = new StringBuilder();
@@ -182,43 +101,31 @@ public class MainActivity extends Activity implements Net.Listener {
 
     private static int corSlot(int slot) { return Math.max(0, Math.min(3, slot)); }
 
-    private void hideSystemUi() {
-        getWindow().getDecorView().setSystemUiVisibility(
-            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
-            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
-    }
-
-    @Override protected void onResume() {
-        super.onResume(); hideSystemUi();
-        audio.startMusic();
-        startLoop();
-    }
-
-    @Override protected void onPause() {
-        super.onPause();
-        audio.pauseMusic();
-        // Não encerra a rede: a partida continua para os outros; timeout cuida se demorar.
-    }
-
-    @Override protected void onDestroy() {
+    @Override void resumeGame() { audio.startMusic(); startLoop(); }
+    @Override void pauseGame() { audio.pauseMusic(); }
+    @Override void closeGame() {
         loopRunning = false;
+        synchronized (stateLock) { net.stop(); audio.release(); }
+    }
+
+    @Override boolean back() {
         synchronized (stateLock) {
-            net.stop();
-            audio.release();
+            if (screen == Screen.MENU) return false;
+            leaveToMenu();
+            return true;
         }
-        super.onDestroy();
     }
 
-    @Override public void onBackPressed() {
-        if (screen == Screen.GAME || screen == Screen.LOBBY || screen == Screen.SCAN
-                || screen == Screen.TRAIN_SETUP || screen == Screen.SCORE) {
-            synchronized (stateLock) { leaveToMenu(); }
-        } else super.onBackPressed();
-    }
-
-    private void toast(String msg) {
-        ui.post(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+    void controls(float x, float y, boolean first, boolean second) {
+        synchronized (stateLock) {
+            if (screen != Screen.GAME) return;
+            joyX = x;
+            joyY = y;
+            if (game.phase == Game.PH_FIGHT) {
+                pressP1 |= first;
+                pressP2 |= second;
+            }
+        }
     }
 
     private void setStatus(String msg) {
@@ -285,6 +192,8 @@ public class MainActivity extends Activity implements Net.Listener {
 
     // ---------------- fluxo de telas ----------------
     private void resetGame() {
+        joyX = joyY = 0;
+        pressP1 = pressP2 = false;
         waitingStart = false;
         lastPhaseSeen = Game.PH_LOBBY;
         net.stop();
@@ -625,29 +534,6 @@ public class MainActivity extends Activity implements Net.Listener {
         loopThread.start();
     }
 
-    /**
-     * Sugestão de nickname a partir do nome do dono registrado no aparelho,
-     * sem pedir nenhuma permissão: nome do dispositivo ("Galaxy de Bruno"),
-     * nome do Bluetooth (em Android 12+ pode lançar SecurityException sem a
-     * permissão de Bluetooth — capturamos e seguimos, sem pedir a permissão)
-     * e a chave bluetooth_name das configurações. Se for só modelo
-     * ("SM-S918B"), Nickname devolve null e o campo vem sem sugestão.
-     */
-    private String sugerirNicknameDoAparelho() {
-        String nomeDispositivo = null, nomeBluetooth = null, nomeBluetoothCfg = null;
-        try {
-            nomeDispositivo = Settings.Global.getString(getContentResolver(), "device_name");
-        } catch (Exception ignored) {}
-        try {
-            BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
-            if (adapter != null) nomeBluetooth = adapter.getName();
-        } catch (Exception ignored) {}
-        try {
-            nomeBluetoothCfg = Settings.Secure.getString(getContentResolver(), "bluetooth_name");
-        } catch (Exception ignored) {}
-        return Nickname.melhorSugestao(nomeDispositivo, nomeBluetooth, nomeBluetoothCfg);
-    }
-
     /** Primeira abertura: pede o nickname (pré-preenchido com o nome salvo de
      *  versão anterior ou com a sugestão do aparelho). Não dá para pular sem
      *  confirmar; a flag "nome_escolhido" só é marcada na confirmação. */
@@ -662,67 +548,16 @@ public class MainActivity extends Activity implements Net.Listener {
         mostrarDialogoNickname(false, playerName, false);
     }
 
-    private void mostrarDialogoNickname(boolean primeiraVez, String valorInicial,
-                                        boolean veioDeSugestao) {
-        final String fallback = valorInicial;
-        EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setHint("Seu nickname");
-        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(14)});
-        input.setText(valorInicial);
-        if (!valorInicial.isEmpty()) input.setSelection(0, valorInicial.length());
-
-        String mensagem = "É esse nome que os outros jogadores vão ver no lobby, "
-            + "na arena e na tabela de pontuação.";
-        if (primeiraVez) {
-            mensagem = "Escolha o nickname que você quer usar no jogo. " + mensagem
-                + " Depois dá para trocar no menu principal, tocando no seu nome.";
-            if (veioDeSugestao)
-                mensagem += "\n\nJá deixei preenchido com o nome que encontrei "
-                    + "registrado no aparelho — apague e escreva outro se preferir.";
+    @Override void confirmarNome(String escolhido, boolean primeiraVez) {
+        synchronized (stateLock) {
+            playerName = escolhido;
+            // nickname novo na tabela, pontos mantidos (mesmo ID interno)
+            if (score.touchSelf(myId, playerName, System.currentTimeMillis()))
+                salvarPontuacao();
+            if (net.running && !game.training) net.sendScoreTable();
         }
-
-        AlertDialog.Builder builder = new AlertDialog.Builder(this)
-            .setTitle(primeiraVez ? "Bem-vindo ao S.M.A.S.H.!" : "Editar nickname")
-            .setMessage(mensagem)
-            .setView(input)
-            .setCancelable(!primeiraVez)
-            .setPositiveButton(primeiraVez ? "JOGAR COM ESSE NOME" : "SALVAR", null);
-        if (!primeiraVez)
-            builder.setNegativeButton("CANCELAR", (d, w) -> hideSystemUi());
-        AlertDialog dialog = builder.create();
-        dialog.setOnCancelListener(d -> hideSystemUi());
-        dialog.show();
-        // Validação própria: não confirma vazio. Se apagar tudo, vale a
-        // sugestão/nome atual (fallback); sem fallback, o diálogo fica aberto.
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            String escolhido = Nickname.resolverConfirmacao(
-                input.getText().toString(), fallback);
-            if (escolhido == null) {
-                Toast.makeText(this, "Escreva um nickname para continuar.",
-                    Toast.LENGTH_SHORT).show();
-                input.requestFocus();
-                return;
-            }
-            synchronized (stateLock) {
-                playerName = escolhido;
-                // nickname novo na tabela, pontos mantidos (mesmo ID interno)
-                if (score.touchSelf(myId, playerName, System.currentTimeMillis()))
-                    salvarPontuacao();
-                if (net.running && !game.training) net.sendScoreTable();
-            }
-            SharedPreferences.Editor editor = prefs.edit().putString("nome", playerName);
-            if (primeiraVez) editor.putBoolean("nome_escolhido", true);
-            editor.apply();
-            dialog.dismiss();
-            hideSystemUi();
-            if (primeiraVez)
-                ui.postDelayed(this::mostrarErroAnteriorSeHouver, 500);
-        });
-        input.requestFocus();
-        if (dialog.getWindow() != null)
-            dialog.getWindow().setSoftInputMode(
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        prefs.edit().putString("nome", playerName).putBoolean("nome_escolhido", true).apply();
+        if (primeiraVez) ui.postDelayed(this::mostrarErroAnteriorSeHouver, 500);
     }
 
     private void chooseType(int type) {
@@ -744,7 +579,7 @@ public class MainActivity extends Activity implements Net.Listener {
     }
 
     // ================= VIEW =================
-    private class GameView extends View {
+    private class GameView extends Surface {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Bitmap[] sprites = new Bitmap[16];
@@ -775,19 +610,25 @@ public class MainActivity extends Activity implements Net.Listener {
         private final List<FloatText> floatTexts = new ArrayList<>();
         private final List<Wreck> wrecks = new ArrayList<>();
         private final boolean[] prevAlive = new boolean[Game.MAX_PLAYERS];
+        private static final float HAMMER_DURATION = 0.48f;
+        private final Bitmap[] hammerBases = new Bitmap[Game.MAX_PLAYERS];
+        private final Paint hammerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Game.Event[] hammerHits = new Game.Event[Game.MAX_PLAYERS];
+        private final float[] hammerAge = new float[Game.MAX_PLAYERS];
         private int wreckRound = -1;
         private final LightingColorFilter wreckFilter =
             new LightingColorFilter(0xFF6A6A6A, 0x00000000);
 
-        GameView(Context ctx) {
+        GameView(Platform ctx) {
             super(ctx);
             for (int t = 0; t < 4; t++)
                 for (int c = 0; c < 4; c++) {
-                    int id = getResources().getIdentifier("robot_t" + t + "_c" + c, "drawable", getPackageName());
-                    sprites[t * 4 + c] = BitmapFactory.decodeResource(getResources(), id);
+                    sprites[t * 4 + c] = image("robot_t" + t + "_c" + c);
                 }
-            arenaBmp = BitmapFactory.decodeResource(getResources(), R.drawable.arena_floor);
-            menuBmp = BitmapFactory.decodeResource(getResources(), R.drawable.menu_bg);
+            for (int i = 0; i < hammerBases.length; i++)
+                hammerBases[i] = image("hammer_base_" + i);
+            arenaBmp = image("arena_floor");
+            menuBmp = image("menu_bg");
             textPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
         }
 
@@ -809,6 +650,13 @@ public class MainActivity extends Activity implements Net.Listener {
                         break;
                     case Game.EV_MINE_BOOM: spawnExplosion(e.x, e.y, 34); shake = Math.min(16f, shake + 7f); break;
                     case Game.EV_HIT: spawnSparks(e.x, e.y, 10, 0xFFFFC040); break;
+                    case Game.EV_HAMMER:
+                        if (e.slot >= 0 && e.slot < Game.MAX_PLAYERS) {
+                            hammerHits[e.slot] = e;
+                            hammerAge[e.slot] = 0;
+                            shake = Math.min(22f, shake + 5f);
+                        }
+                        break;
                     case Game.EV_WAVE: case Game.EV_EMP: spawnRing(e.x, e.y, e.code == Game.EV_EMP ? 0xFF66CCFF : 0xFFFFAA33); break;
                     case Game.EV_TESLA: spawnSparks(e.x, e.y, 8, 0xFF99E6FF); break;
                     case Game.EV_DAMAGE: {
@@ -845,6 +693,12 @@ public class MainActivity extends Activity implements Net.Listener {
         void updateVisuals(float dt) {
             timeSec += dt;
             if (shake > 0) shake = Math.max(0, shake - dt * 42f);
+            for (int i = 0; i < hammerHits.length; i++) {
+                if (hammerHits[i] == null) continue;
+                hammerAge[i] += dt;
+                if (screen != Screen.GAME || game.round != wreckRound || hammerAge[i] >= HAMMER_DURATION)
+                    hammerHits[i] = null;
+            }
             // destroços: limpa ao sair do jogo ou virar o round; reserva para
             // cliente que perdeu o evento de explosão; envelhece e some no fade
             if (screen != Screen.GAME) {
@@ -1127,7 +981,7 @@ public class MainActivity extends Activity implements Net.Listener {
             textPaint.setColor(0xFFDDE6F2);
             c.drawText("Partidas vencidas no multiplayer com pessoas (campeão do melhor de 3 = +1 ponto).",
                 w / 2f, h * 0.172f, textPaint);
-            c.drawText("Treino contra robôs IA não conta. As tabelas se atualizam quando os celulares jogam juntos.",
+            c.drawText("Treino contra robôs IA não conta. A tabela é sincronizada nas partidas em rede.",
                 w / 2f, h * 0.210f, textPaint);
 
             List<Score.Entry> table = score.sorted();
@@ -1246,7 +1100,8 @@ public class MainActivity extends Activity implements Net.Listener {
                 c.drawText(Game.TYPE_NAMES[t], cx, topY + cardH * 0.72f, textPaint);
                 textPaint.setTextSize(h * 0.027f);
                 textPaint.setColor(0xFFB9C4D6);
-                c.drawText(Game.TYPE_DESC[t], cx, topY + cardH * 0.815f, textPaint);
+                drawCenteredFit(c, Game.TYPE_DESC[t], cx, topY + cardH * 0.815f,
+                    cardW * 0.94f, h * 0.027f, h * 0.019f);
                 textPaint.setTextSize(h * 0.026f);
                 c.drawText("Vida " + (int) Game.TYPE_HP[t] + "  •  Vel. " + (int) Game.TYPE_SPEED[t],
                     cx, topY + cardH * 0.90f, textPaint);
@@ -1391,9 +1246,11 @@ public class MainActivity extends Activity implements Net.Listener {
         // ---------- arena ----------
         private void drawGame(Canvas c, int w, int h) {
             c.drawColor(0xFF0A0C11);
+            // No PC, reserve margens para o placar e os comandos.
             float scale = Math.min(w / Game.ARENA_W, h / Game.ARENA_H);
+            if (DESKTOP) scale *= 0.77f;
             float ox = (w - Game.ARENA_W * scale) / 2f;
-            float oy = (h - Game.ARENA_H * scale) / 2f;
+            float oy = DESKTOP ? h * 0.135f : (h - Game.ARENA_H * scale) / 2f;
             c.save();
             if (shake > 0.3f)
                 c.translate((rnd.nextFloat() - 0.5f) * shake, (rnd.nextFloat() - 0.5f) * shake);
@@ -1407,6 +1264,8 @@ public class MainActivity extends Activity implements Net.Listener {
             // destroços no chão: camada abaixo de minas, partículas e robôs
             // vivos — quem passa por cima aparece por cima do destroço
             for (Wreck wk : wrecks) drawWreck(c, wk);
+            for (Game.Event hit : hammerHits)
+                if (hit != null) drawHammerImpact(c, hit);
             // minas
             for (Game.Mine m : game.mines) drawMine(c, m);
             // particulas atras
@@ -1560,6 +1419,71 @@ public class MainActivity extends Activity implements Net.Listener {
             paint.setAlpha(255);
         }
 
+        // O dano é instantâneo. O limite permanece no ponto registrado pelo host.
+        private void drawHammerImpact(Canvas c, Game.Event hit) {
+            float t = hammerAge[hit.slot] / HAMMER_DURATION;
+            float fade = Math.min(1f, (1f - t) * 2.5f);
+            float radius = Game.HAMMER_RADIUS;
+            Paint p = hammerPaint;
+            c.save();
+            c.translate(hit.x, hit.y);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0xFFFF7800);
+            p.setAlpha((int) ((54 + 65 * Math.max(0f, 1 - t * 5)) * fade));
+            c.drawCircle(0, 0, radius, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(10);
+            p.setColor(0xFF762400);
+            p.setAlpha((int) (200 * fade));
+            c.drawCircle(0, 0, radius, p);
+            p.setStrokeWidth(5);
+            p.setColor(0xFFFFE163);
+            p.setAlpha((int) (255 * fade));
+            c.drawCircle(0, 0, radius, p);
+            for (int i = 0; i < 12; i++) {
+                c.drawLine(radius - 14, 0, radius, 0, p);
+                c.rotate(30);
+            }
+            c.restore();
+        }
+
+        private void drawHammer(Canvas c, Game.Robot r) {
+            float t = hammerAge[r.slot] / HAMMER_DURATION;
+            float extension = Math.min(1f, Math.min(t * 6, (1 - t) * 5));
+            float length = 65 + (Game.HAMMER_RADIUS - 85) * extension;
+            Paint p = hammerPaint;
+            c.save();
+            c.rotate(45 + 360 * t * t * (3 - 2 * t));
+            // Rastro da cabeça, em coordenadas locais do braço.
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(32);
+            p.setColor(0xFFFFA000);
+            p.setAlpha((int) (120 * extension));
+            c.drawArc(-length, -length, length, length, -100, 100, false, p);
+            p.setStrokeWidth(5);
+            p.setColor(0xFFFFF2A0);
+            p.setAlpha((int) (235 * extension));
+            c.drawArc(-length, -length, length, length, -75, 75, false, p);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0xFF20232B);
+            c.drawRect(0, -9, length, 9, p);
+            c.drawCircle(0, 0, 13, p);
+            p.setColor(0xFFADB6C1);
+            c.drawRect(0, -5, length, 5, p);
+            c.drawCircle(0, 0, 9, p);
+            c.translate(length, 0);
+            p.setColor(0xFF20232B);
+            c.drawRoundRect(-18, -32, 18, 32, 5, 5, p);
+            p.setColor(0xFF9BA6B4);
+            c.drawRect(-14, -28, 14, 28, p);
+            p.setColor(Game.SLOT_COLORS[r.slot]);
+            c.drawRect(-14, -28, 14, -14, p);
+            c.drawRect(-14, 14, 14, 28, p);
+            p.setColor(0xFFFFEEA0);
+            c.drawRect(-14, 24, 14, 28, p);
+            c.restore();
+        }
+
         private void drawRobot(Canvas c, Game.Robot r) {
             if (!r.alive) return; // morto é destroço no chão (drawWreck), não robô
             Game.Player p = game.players[r.slot];
@@ -1575,6 +1499,8 @@ public class MainActivity extends Activity implements Net.Listener {
             paint.setColor(0x66000000);
             c.drawOval(new RectF(r.rx - 52, r.ry - 30, r.rx + 58, r.ry + 56), paint);
             Bitmap s = sprites[r.type * 4 + r.slot];
+            boolean swinging = r.type == 1 && hammerHits[r.slot] != null;
+            if (swinging) s = hammerBases[r.slot];
             float size = 150f;
             c.save();
             c.translate(r.rx, r.ry);
@@ -1585,6 +1511,13 @@ public class MainActivity extends Activity implements Net.Listener {
                 c.drawCircle(0, 0, 52f, paint);
             }
             c.restore();
+            if (swinging) {
+                c.save();
+                c.translate(r.rx, r.ry);
+                c.rotate((float) Math.toDegrees(r.rangle));
+                drawHammer(c, r);
+                c.restore();
+            }
             // serra girando
             if (r.sawTime > 0) {
                 float fx = r.rx + (float) Math.cos(r.rangle) * 84f;
@@ -1676,31 +1609,52 @@ public class MainActivity extends Activity implements Net.Listener {
 
             Game.Robot me = (net.mySlot >= 0 && net.mySlot < 4) ? game.robots[net.mySlot] : null;
             boolean iPlay = me != null && me.alive && game.phase == Game.PH_FIGHT;
-            // joystick
-            float joyR = h * 0.16f;
-            float baseX = joyPointer >= 0 ? joyBaseX : w * 0.14f;
-            float baseY = joyPointer >= 0 ? joyBaseY : h * 0.76f;
-            paint.setColor(0x553A4356);
-            c.drawCircle(baseX, baseY, joyR, paint);
-            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(3f);
-            paint.setColor(0xAAFFFFFF);
-            c.drawCircle(baseX, baseY, joyR, paint);
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xCCFFFFFF);
-            float knobX = joyPointer >= 0 ? joyKnobX : baseX;
-            float knobY = joyPointer >= 0 ? joyKnobY : baseY;
-            c.drawCircle(knobX, knobY, joyR * 0.42f, paint);
+            if (DESKTOP) {
+                textPaint.setTextAlign(Paint.Align.CENTER);
+                textPaint.setTextSize(h * 0.026f);
+                textPaint.setColor(0xFFB9C4D6);
+                c.drawText("MOVER", w * 0.077f, h * 0.43f, textPaint);
+                for (int i = 0; i < 4; i++) {
+                    float x = w * 0.077f + (i == 0 ? 0 : i - 2) * h * 0.069f;
+                    float y = h * (i == 0 ? 0.50f : 0.57f);
+                    float half = h * 0.030f;
+                    paint.setColor(0xFF30394A);
+                    c.drawRoundRect(x-half, y-half, x+half, y+half, 6, 6, paint);
+                    textPaint.setColor(Color.WHITE);
+                    c.drawText("WASD".substring(i, i+1), x, y + h * 0.010f, textPaint);
+                }
+            } else {
+                // joystick
+                float joyR = h * 0.16f;
+                float baseX = joyPointer >= 0 ? joyBaseX : w * 0.14f;
+                float baseY = joyPointer >= 0 ? joyBaseY : h * 0.76f;
+                paint.setColor(0x553A4356);
+                c.drawCircle(baseX, baseY, joyR, paint);
+                paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(3f);
+                paint.setColor(0xAAFFFFFF);
+                c.drawCircle(baseX, baseY, joyR, paint);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0xCCFFFFFF);
+                float knobX = joyPointer >= 0 ? joyKnobX : baseX;
+                float knobY = joyPointer >= 0 ? joyKnobY : baseY;
+                c.drawCircle(knobX, knobY, joyR * 0.42f, paint);
+            }
             // botoes de poder
             float btnR = h * 0.105f;
             float p2x = w * 0.915f, p2y = h * 0.80f;
             float p1x = w * 0.775f, p1y = h * 0.865f;
+            if (DESKTOP) {
+                p1x = p2x = w * 0.923f;
+                p1y = h * 0.38f;
+                p2y = h * 0.66f;
+            }
             p1Rect.set(p1x - btnR, p1y - btnR, p1x + btnR, p1y + btnR);
             p2Rect.set(p2x - btnR, p2y - btnR, p2x + btnR, p2y + btnR);
             drawPowerButton(c, p1x, p1y, btnR, 1, me, iPlay);
             drawPowerButton(c, p2x, p2y, btnR, 2, me, iPlay);
             // minha vida
             if (me != null) {
-                float bw = w * 0.30f, bh = h * 0.035f, x = w / 2f - bw / 2, y = h * 0.945f;
+                float bw = w * 0.30f, bh = h * 0.035f, x = w / 2f - bw / 2, y = h * (DESKTOP ? 0.96f : 0.945f);
                 paint.setColor(0xCC000000);
                 c.drawRoundRect(new RectF(x - 3, y - 3, x + bw + 3, y + bh + 3), 8, 8, paint);
                 float frac = Math.max(0f, me.hp / Math.max(1f, me.maxHp));
@@ -1737,7 +1691,11 @@ public class MainActivity extends Activity implements Net.Listener {
             textPaint.setTextAlign(Paint.Align.CENTER);
             textPaint.setTextSize(r * 0.34f);
             textPaint.setColor(0xFFFFFFFF);
-            c.drawText(label, cx, cy + r * 0.12f, textPaint);
+            c.drawText(fitText(label, r * 1.9f), cx, cy + r * 0.12f, textPaint);
+            if (DESKTOP) {
+                textPaint.setTextSize(r * 0.25f);
+                c.drawText(which == 1 ? "J / ESQ." : "K / DIR.", cx, cy - r * 0.33f, textPaint);
+            }
             if (cd > 0) {
                 textPaint.setTextSize(r * 0.30f);
                 textPaint.setColor(0xFFFFE28A);
@@ -1853,6 +1811,7 @@ public class MainActivity extends Activity implements Net.Listener {
                             return true;
                         }
                     }
+                    if (DESKTOP) return false;
                     if (screen == Screen.GAME) {
                         if (p1Rect.contains(x, y) && p1Pointer < 0) { p1Pointer = pid; pressP1 = true; return true; }
                         if (p2Rect.contains(x, y) && p2Pointer < 0) { p2Pointer = pid; pressP2 = true; return true; }

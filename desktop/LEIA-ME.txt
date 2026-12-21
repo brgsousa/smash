@@ -1,0 +1,17 @@
+S.M.A.S.H. para Windows 10 e 11 (64 bits)
+
+Extraia o ZIP inteiro e abra SMASH.exe. Mantenha smash.jar e runtime na mesma pasta.
+O Java já está incluído. Não é necessário instalar nada.
+
+WASD                  Dirigir
+J ou clique esquerdo  Poder 1
+K ou clique direito   Poder 2
+Esc                   Voltar ao menu ou fechar o jogo a partir do menu
+
+Clique nas opções do menu. Arraste a borda da janela para mudar o tamanho.
+Para jogar em rede, use a mesma versão do jogo no PC e no Android. Em uma
+rede privada de confiança, permita a comunicação do jogo no Firewall do Windows.
+Cada computador controla um robô. O treino contra IA não soma pontos.
+
+O perfil e a pontuação ficam em %USERPROFILE%\.smash. Preserve essa pasta
+ao atualizar. O runtime Zulu OpenJDK inclui suas licenças em runtime\legal.

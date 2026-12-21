@@ -1,11 +1,14 @@
 # S.M.A.S.H. — contexto para o agente de código (Codex etc.)
 
-Jogo Android de combate de robôs em arena, visão de cima estilo GTA 2,
+Jogo para Android e Windows x64 de combate de robôs em arena, visão de cima estilo GTA 2,
 multiplayer na LAN (Wi-Fi local), até 4 jogadores. Java puro, sem AndroidX,
 sem bibliotecas externas. Pacote `com.bruno.smash`, minSdk 24, targetSdk 34,
 landscape tela cheia. Versão atual: **1.6** (versionCode 7).
 
 ## Estrutura
+- Android e PC compilam os mesmos Game, Net, Score, Nickname e MainActivity.
+  Mantenha regras, telas e protocolo compartilhados. Apenas Platform e Audio
+  têm implementações por plataforma. O adaptador Java2D fica em `desktop/`.
 - `app/src/main/java/com/bruno/smash/Game.java` — lógica/simulação do jogo
   (host autoritativo, regras de round/partida, robôs, poderes, IA).
 - `.../MainActivity.java` — UI, renderização em Canvas, telas (menu, lobby,
@@ -26,7 +29,7 @@ landscape tela cheia. Versão atual: **1.6** (versionCode 7).
   é campeão; empate gera rounds extras. Round = último sobrevivente.
 - Multiplayer exige **mesma versão** em todos os celulares (handshake recusa
   versão diferente). Ao lançar versão nova, suba `versionCode`/`versionName`
-  em `app/build.gradle` e em `build-manual.sh`.
+  em `app/build.gradle`, `Game.java` e `build-manual.sh`.
 - Pontuação: +1 por partida vencida contra pessoas, nunca por round/bot;
   anti-duplicação por ID de partida; tabela sincroniza celular a celular.
 - Preparação de 15 s ao iniciar (v1.6): escolher robô + ACEITAR E ENTRAR;
@@ -39,6 +42,8 @@ landscape tela cheia. Versão atual: **1.6** (versionCode 7).
 - Robô morto vira destroço no chão, desenhado abaixo dos vivos, some em ~4 s.
 
 ## Build
+- No Linux, `./build-windows.sh` gera o ZIP portátil para Windows com JRE.
+  A opção `--jar` permite testar o desktop só com JDK 17+. Veja README.md.
 - VS Code: `Ctrl+Shift+B` executa `bash ./build-manual.sh` no Linux e gera
   `smash-v1.6.apk` assinado com a chave de depuração. Requer JDK 17+, `zip`
   e Android SDK (Build Tools 34.0.0 e plataforma Android 34).

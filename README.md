@@ -1,10 +1,29 @@
 # S.M.A.S.H. — Briga de Robôs na Arena
 
-Combate de robôs com visão de cima para Android 7.0 ou superior. Treine contra
-a IA ou jogue com 2 a 4 pessoas na mesma rede Wi-Fi. Todos os celulares
+Combate de robôs com visão de cima para Android 7.0 ou superior e Windows 10/11 x64.
+Treine contra a IA ou jogue com 2 a 4 pessoas na mesma rede local. Todos os dispositivos
 precisam usar a **mesma versão** do jogo.
 
 **Versão 1.6** · `versionCode 7` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+
+## Jogar no Windows
+
+Extraia **smash-v1.6-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
+Mantenha `smash.jar` e `runtime` junto ao executável. O jogo inclui o Java,
+abre em janela redimensionável e aceita um jogador por computador.
+
+| Ação | Teclado | Mouse |
+|---|---|---|
+| Mover | W, A, S, D | |
+| Poder 1 | J | Botão esquerdo |
+| Poder 2 | K | Botão direito |
+| Voltar ao menu | Esc | Sair |
+| Fechar pelo menu | Esc | Fechar janela |
+
+O PC pode criar ou procurar partidas com Android na mesma LAN. O jogo usa UDP
+47777 e 47778. A descoberta depende de broadcast na rede local. Cada perfil
+do Windows guarda seu identificador, nome e pontuação em `%USERPROFILE%\.smash`.
+PC e celular têm identidades distintas na mesma classificação.
 
 ## Como jogar
 
@@ -40,6 +59,25 @@ Vitórias em rounds e treinos contra a IA não somam pontos.
 | LANÇADOR | 105 | Míssil teleguiado | Mina terrestre (até 3, explode ao encostar) |
 | TESLA | 110 | Arco elétrico em cadeia (até 3 robôs) | Pulso EMP (atordoa perto + escudo) |
 
+## Gerar o pacote Windows no Linux
+
+Use JDK 17+, Bash, curl, zip, unzip, Python 3 com Pillow e MinGW-w64 x64
+(GCC e windres). Execute `./build-windows.sh` na raiz. Na primeira execução
+o script baixa o Zulu OpenJDK 17 para Windows e verifica o SHA-256 do ZIP.
+O pacote final fica na raiz. A opção `--jar` compila apenas a aplicação Java
+com o JDK local, sem baixar o runtime ou exigir SDK Android e MinGW.
+
+Para testar a edição de PC no Linux, use um perfil de teste e deixe a porta
+UDP 47778 livre para o teste com dois participantes.
+
+```bash
+./build-windows.sh --jar
+jar=build/windows/SMASH/smash.jar
+javac -encoding UTF-8 -cp "$jar" -d build/tests tools/{Regression,DesktopRegression,LanRegression}.java
+java -Djava.awt.headless=true -cp "$jar:build/tests" com.bruno.smash.DesktopRegression
+java -cp "$jar:build/tests" com.bruno.smash.LanRegression
+```
+
 ## Como gerar o APK
 
 Instale o JDK 17 ou superior e o Android SDK com a plataforma Android 34 e
@@ -73,6 +111,12 @@ os controles e a sincronização entre aparelhos precisam de testes em celulares
 
 ## Arquitetura
 
+Android e Windows compilam diretamente os mesmos arquivos Java em
+`app/src/main/java/com/bruno/smash` e usam as imagens e sons de `app/src/main/res`.
+Somente `Platform.java` e `Audio.java` têm implementações diferentes. O PC usa
+Swing e Java Sound. A pasta `desktop/graphics` implementa em Java2D as operações
+de Canvas usadas pelas telas compartilhadas. O lançador nativo fica em `desktop/launcher.c`.
+
 - `Game.java` — simulação autoritativa (física simples, colisões com dano, poderes,
   projéteis, minas, IA dos robôs de treino, regras de placar/campeão).
 - `Net.java` — rede local por UDP: descoberta por broadcast (porta 47777), jogo na
@@ -91,7 +135,7 @@ os controles e a sincronização entre aparelhos precisam de testes em celulares
   4 tipos × 4 cores, piso da arena, fundo do menu, ícone — PIL) e `gerar_audio.py`
   (música agressiva em loop + 14 SFX sintetizados em WAV).
 - Nome do piloto, último robô, mudo, ID do celular e tabela de pontuação ficam
-  salvos (SharedPreferences).
+  salvos no Android em SharedPreferences e no PC em `jogo.properties`.
 
 ## Revisão local após a v1.6
 
