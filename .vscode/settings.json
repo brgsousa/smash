@@ -1,0 +1,6 @@
+{
+  "java.configuration.updateBuildConfiguration": "automatic",
+  "editor.tabSize": 4,
+  "files.encoding": "utf8",
+  "files.exclude": { "**/build": true, ".gradle": true }
+}

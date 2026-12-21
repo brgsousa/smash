@@ -1,0 +1,325 @@
+# S.M.A.S.H. — Briga de Robôs na Arena
+
+Jogo Android de combate de robôs com rodas em arena, visão de cima (estilo GTA 2),
+multiplayer na rede local (LAN/Wi-Fi), até 4 jogadores. Pedido pelo Bruno em 20/12/2026.
+
+- Pacote: `com.bruno.smash` · minSdk 24 · targetSdk 34 · landscape, tela cheia
+- **v1.6** (versionCode 7, 20/12/2026) — preparação de 15 s ao iniciar a
+  partida no multiplayer: todo mundo escolhe o robô e aceita a entrada;
+  quem não aceitar entra forçado com o robô selecionado.
+  APK: `smash.apk` / `smash-v1.6.apk`. Na LAN, todos na v1.6.
+- **v1.5** (versionCode 6, 20/12/2026) — correção do início da partida no
+  multiplayer (cliente ficava preso no lobby) + layout do lobby sem
+  sobreposição. APK: `smash-v1.5.apk` preservado.
+- **v1.4** (versionCode 5, 20/12/2026) — escolha do nickname na primeira
+  abertura, com sugestão automática do nome do dono do aparelho.
+  APK: `smash-v1.4.apk` preservado.
+- **v1.3** (versionCode 4, 20/12/2026) — contador de pontuação do multiplayer
+  com tabela unificada entre celulares. APK: `smash-v1.3.apk` preservado.
+- **v1.2** (versionCode 3, 20/12/2026) — destroço do robô morto na camada do chão.
+  APK: `smash-v1.2.apk` preservado.
+- **v1.1** (versionCode 2, 20/12/2026) — correção de crash durante a partida (relatado
+  pelo Bruno no treino contra IA) + acentuação completa dos textos.
+  APK: `smash-v1.1.apk` preservado (assinado com a chave debug padrão, `apksigner verify` OK).
+- **v1.0** (versionCode 1, 20/12/2026) — primeira versão completa (`smash-v1.0.apk` preservado).
+
+## Preparação de 15 s (v1.6)
+
+Pedido do Bruno após a primeira partida LAN completa (v1.5, Rafael venceu de
+2 a 1 e o ponto contou): o host tocava INICIAR e a partida começava na hora,
+sem o convidado ter tempo de escolher o robô. Agora, como num multiplayer
+normal:
+
+- Host toca **INICIAR PARTIDA** e abre a **preparação de 15 s** no lobby,
+  visível para todos: título "PREPARAÇÃO — A PARTIDA COMEÇA EM Xs" (fica
+  vermelho nos últimos 3 s, com bip), barra do tempo restante e instrução.
+  O relógio é o do host, transmitido no `LOBBY`/`STATE` 4x/s — cliente que
+  perder pacotes entra na preparação pelo estado periódico, como na v1.5.
+- Durante os 15 s, cada jogador (inclusive o host) pode trocar o robô e toca
+  **ACEITAR E ENTRAR**. Quem aceitou aparece com ✓ na linha de jogadores e o
+  botão vira "PRONTO ✓ — AGUARDANDO OS OUTROS" (tocar desfaz). **Trocar de
+  robô depois de aceitar desmarca o pronto** — precisa aceitar de novo com o
+  robô novo. O `SET` (robô/pronto) leva sequência, então pacote fora de ordem
+  não desfaz um aceite/troca mais novo.
+- **Todos aceitando, a partida começa na hora** (contagem 3-2-1-SMASH!),
+  sem esperar o relógio zerar. **O tempo acabando, quem não aceitou é
+  forçado a entrar com o robô que estiver selecionado** — ninguém fica de
+  fora nem preso no lobby. A entrada na arena continua garantida pelos
+  mecanismos da v1.5 (cliente segue a fase transmitida, host aguarda ACK
+  com "Aguardando X entrar...").
+- O host pode **CANCELAR** a preparação e voltar ao lobby normal. O ID da
+  partida só nasce quando a partida realmente começa, então cancelar não
+  gera partida nem ponto (anti-duplicação intacta). Revanche passa pelo
+  mesmo fluxo quando o host iniciar de novo. Quem tentar entrar na sala
+  durante a preparação é recusado com aviso; quem já estava e reconectar
+  volta para o slot dele. Se sobrar menos de 2 humanos conectados, a
+  preparação espera o relógio (reconexão) e cancela no fim se continuar
+  assim. Treino contra IA não muda: começa instantâneo, sem os 15 s.
+
+## Correção da v1.5 (início da partida + layout do lobby)
+
+Primeiro teste multiplayer real do Bruno (host) com o Rafael (cliente): a
+descoberta/lobby funcionaram, mas ao tocar INICIAR PARTIDA só o host entrou
+na arena; o cliente ficou preso na tela de escolha de robô e o robô dele
+ficou parado. **Causa raiz**: a transição lobby → arena no cliente só
+acontecia ao receber o pacote `LOBBY`, que o host enviava **uma única vez**
+ao iniciar. Se esse pacote UDP se perdesse (ou chegasse um `LOBBY` antigo
+depois), o cliente recebia o `STATE` a 25 Hz — a fase no objeto do jogo até
+mudava — mas nada disparava a troca de tela, e ele ficava no lobby para
+sempre (o `PING` de 1 s mantinha a conexão viva, então nem timeout havia).
+
+Correção (entrada na partida garantida por vários caminhos):
+- O cliente sincroniza a tela com a fase transmitida ao receber `LOBBY`,
+  ao receber `STATE` e a cada frame do loop: estado de partida em andamento
+  tira o cliente do lobby e coloca na arena, sincronizando contagem/round.
+- O host **segura a contagem congelada** até cada cliente confirmar que
+  entrou (ACK: `IN` explícito e o `INPUT` periódico, ambos com o ID da
+  partida — ACK de partida antiga não libera a nova). Enquanto espera,
+  retransmite lobby+estado a cada 0,25 s e mostra "Aguardando <nome>
+  entrar..." com botão VOLTAR AO LOBBY. Se alguém não entrar em 8 s, começa
+  mesmo assim avisando, e o atrasado entra ao receber o estado.
+- Cliente no lobby pinga a cada 1 s; se a partida já começou, o host
+  responde com lobby+estado atuais (resgate automático). O mesmo vale para
+  `SET` e para o caminho inverso (cliente na arena, host de volta ao lobby
+  na revanche). Host retransmite o lobby 1x/s no lobby e durante a partida.
+- Pacotes `LOBBY`/`STATE` levam número de sequência monotônico; o cliente
+  ignora pacote velho/fora de ordem (um `LOBBY` atrasado não joga ninguém
+  de volta ao lobby). Anti-duplicação de ponto por ID de partida intacta.
+
+Layout (screenshot do lobby com "Brunao" e "Rafinha fofo", ambos LANÇADOR):
+- Linha de jogadores: cada slot na coluna do card acima (largura fixa de
+  1/4 da área útil), círculo/✓ dentro do slot, texto medido — fonte
+  encolhe um pouco e o nickname trunca com reticências preservando robô e
+  ✓; "★ N na pontuação" e "aguardando..." idem. Nada invade o vizinho.
+- Aviso temporário ("X entrou na sala!") virou faixa com fundo
+  semitransparente em posição própria por tela (no lobby, entre os
+  jogadores e o botão INICIAR), sem sobrepor o rodapé.
+- Rodapé de regras centrado na área livre à direita do botão SAIR,
+  medido/truncado. Mesmo truncamento aplicado a: botões em geral, lista de
+  salas (nome do host, preservando jogadores/versão), tabela de pontuação
+  (nickname sem invadir o ★), tela de campeão/fim de round (fonte encolhe
+  para caber), chips do HUD e placa de nome sobre o robô.
+
+## Nickname na primeira abertura (v1.4)
+
+Pedido do Bruno: ao iniciar o jogo pela primeira vez (inclusive na primeira
+vez com esta versão, para quem já tinha o jogo), pedir o nickname; depois não
+pedir de novo, mas deixar editar; e tentar adiantar o nome do dono do celular.
+
+- **Quando pede**: na primeira abertura da v1.4 aparece "Bem-vindo ao
+  S.M.A.S.H.!" com campo editável e botão JOGAR COM ESSE NOME, antes do menu
+  (não dá para pular sem confirmar; o aviso de erro anterior, se houver,
+  espera a confirmação). A flag `nome_escolhido` (SharedPreferences) só é
+  marcada ao confirmar — fechar o app sem confirmar faz pedir de novo na
+  próxima abertura; depois de confirmar, abre direto no menu.
+- **Pré-preenchimento**: se já havia nickname salvo de versão anterior, o
+  campo vem com ele. Senão, o jogo tenta sugerir o nome do dono registrado no
+  aparelho, sem pedir permissão nenhuma, nesta ordem: nome do dispositivo
+  (`Settings.Global` `device_name`), nome do Bluetooth
+  (`BluetoothAdapter.getName()` — em Android 12+ sem permissão de Bluetooth
+  lança `SecurityException`, capturada sem pedir a permissão) e
+  `bluetooth_name` das configurações. A extração (`Nickname.java`, lógica
+  pura) entende "Galaxy de Bruno" → Bruno, "Celular da Maria Clara" → Maria
+  Clara, "Bruno's Galaxy" → Bruno; se for só modelo ("SM-S918B",
+  "Galaxy S23", "iPhone"), não há sugestão e o campo vem vazio. A sugestão é
+  só pré-preenchimento: dá para apagar e escrever outro (limite de 14
+  caracteres, como o nickname sempre teve; confirmar vazio usa a
+  sugestão/nome atual e, sem fallback, o diálogo continua aberto).
+- **Editar depois**: no menu principal, o botão "Nickname: X ✎ EDITAR" abre o
+  mesmo diálogo. Trocar o nome mantém os pontos (mesmo ID interno) e a tabela
+  sincroniza o nome novo com os outros celulares, como na v1.3. O nickname é
+  o mesmo no lobby, na arena e na tabela de pontuação.
+
+## Pontuação do multiplayer (v1.3)
+
+Pedido do Bruno: contador de partidas vencidas, só em multiplayer com pessoas.
+
+- **Identidade**: na primeira abertura da v1.3, o jogo gera um **UUID aleatório**
+  e guarda internamente (SharedPreferences). É esse ID que identifica o celular
+  nos bastidores — nunca aparece na tela, que mostra só o nickname. Não usa
+  IMEI/serial/MAC/Android ID: o UUID é único, estável enquanto o app estiver
+  instalado e não pede permissão invasiva. **Reinstalar o jogo gera um ID novo**
+  (o vínculo com os pontos antigos se perde; os outros celulares mantêm a
+  entrada antiga na tabela deles).
+- **Quando soma**: vencer uma **partida completa** (campeão do melhor de 3) em
+  multiplayer LAN com 2+ pessoas = **+1** no celular do campeão. Começa em 0 e
+  acumula (1, 2, 3, 4...). Round não conta. **Treino contra IA não conta nada**
+  e bots nunca entram na tabela.
+- **Anti-duplicação**: cada partida LAN tem um ID único (gerado pelo host ao
+  iniciar; revanche gera outro e conta de novo). Cada celular guarda os IDs já
+  contabilizados, então reconexão ou revisitar a tela de campeão nunca soma
+  duas vezes a mesma partida.
+- **Tabela unificada/sincronização**: cada celular guarda a tabela inteira que
+  conhece (ID → nickname mais recente, vitórias, carimbo). Ao entrar no lobby,
+  durante a partida (a cada 3 s), ao sair o campeão e ao trocar o nickname, os
+  celulares trocam as tabelas (mensagem UDP `SCORE`, em partes de ~2,8 KB, no
+  máximo 50 entradas — maiores pontuações + o próprio jogador) e fazem merge:
+  para cada ID vale o **maior número de vitórias** conhecido e o **nickname do
+  carimbo mais recente**. Quem jogou com A e depois com B propaga os pontos de
+  A para B; todos convergem para a mesma tabela. O campeão transmite a tabela
+  atualizada na hora, então todos veem o +1 sem reconectar. Tabelas só
+  sincronizam quando os celulares se encontram na mesma rede/partida.
+- **Onde aparece**: botão **PONTUAÇÃO** no menu (tabela ordenada com posição,
+  nickname e ★ vitórias, linha do próprio jogador destacada; se nunca jogou
+  multiplayer, mostra você com 0 e a explicação), pontos de cada um no **lobby**
+  e **pontuação total** na tela de campeão.
+- **Persistência**: ID, tabela e partidas contabilizadas sobrevivem a fechar o
+  app e a instalar versão nova por cima (SharedPreferences). Trocar o nickname
+  atualiza o nome na tabela mantendo os pontos (mesmo ID).
+- Implementação: `Score.java` (lógica pura, testável headless); `Net.java`
+  carrega o ID no `JOIN`/`LOBBY`, o ID da partida no `LOBBY`/`STATE` e a
+  mensagem `SCORE`; tudo sob a trava única `stateLock` da v1.1.
+
+## Ajuste da v1.2 (destroço no chão)
+
+Pedido do Bruno após testar a v1.1: o sprite do robô morto ficava por cima do robô
+vivo ao passar através dele. Agora, ao explodir, o robô vira um destroço no chão —
+marca de queimado + sprite escurecido na posição/ângulo da morte, anel fraco da cor
+do jogador e fumaça — desenhado numa camada abaixo de minas, partículas e robôs
+vivos (quem passa por cima aparece por cima). O destroço fica ~4 s e some com
+fade-out no último ~1 s (fumaça acompanha o fade); sem colisão e sem nome/barra de
+vida. Nasce do evento de explosão, que host, treino e clientes LAN já recebem
+(sem mudança de protocolo), com reserva pela transição vivo→morto caso um pacote
+UDP se perca no cliente; deduplicação por slot e teto de 8 destroços. Limpa ao
+virar o round ou sair da partida. Tudo sob a mesma trava única (`stateLock`) da v1.1.
+
+## Correção da v1.1 (crash)
+
+Causa: as listas de projéteis, minas, eventos, partículas e textos flutuantes eram
+mutadas pela thread do loop do jogo enquanto a thread de UI iterava as mesmas listas
+para desenhar, sem trava comum — `ConcurrentModificationException` no meio da partida
+(reproduzido headless em ~6 s simulando o padrão da v1.0). Correção: trava única de
+estado (`stateLock`) cobrindo loop, desenho, toque, callbacks e rede (Net recebe a
+mesma trava). Blindagem extra: exceção num frame do loop/desenho/toque é registrada e
+o jogo continua; crash fatal grava o stack trace em `ultimo_erro.txt` (arquivo interno)
+e na próxima abertura o jogo mostra um aviso com botão COPIAR ERRO para mandar à Muse.
+Também: `String.repeat` (só Android 13+) trocado por helper compatível, guardas de
+NaN/dt/índice de cor, campeão com 0 vitórias (todos os rounds empatados) corrigido,
+áudio defensivo após release, e acentuação em todos os textos (FÚRIA É O CAMPEÃO!,
+vitória(s), LANÇADOR, MÍSSIL, VOCÊ, VERSÃO etc.), com compilação UTF-8 conferida no dex.
+- Build manual sem Gradle: `./build-manual.sh` (aapt2 + javac + d8 + zipalign + apksigner;
+  SDK em `~/android-sdk`, JDK 17 em `/tmp/jdk17` — rebaixar Temurin 17 se sumir).
+- Java framework puro, sem AndroidX. Não testado em aparelho real nem em LAN com 2 celulares.
+
+## Como jogar
+
+1. **Menu**: na primeira abertura o jogo pede seu nickname (já sugerindo o nome
+   do dono do aparelho quando encontra); depois, edite tocando em
+   "Nickname: X ✎ EDITAR". Escolha CRIAR PARTIDA (host), PROCURAR PARTIDAS
+   NA REDE (cliente) ou TREINO CONTRA ROBÔS IA (solo, para testar sozinho).
+2. **LAN**: todos na mesma rede Wi-Fi e com a **mesma versão** do jogo. O cliente toca em
+   PROCURAR e a lista mostra as salas encontradas (nome do host, jogadores, versão).
+   Versão diferente é recusada com mensagem nos dois lados. Máximo de 4 jogadores.
+3. **Lobby**: cada um escolhe 1 dos 4 robôs (modelos podem repetir — a cor do jogador
+   diferencia: vermelho, azul, verde, amarelo), cliente toca em PRONTO, host toca
+   INICIAR PARTIDA e abre a **preparação de 15 s**: todo mundo confirma o robô e
+   toca ACEITAR E ENTRAR (todos aceitando começa na hora; quem não aceitar entra
+   forçado com o robô selecionado). O host pode cancelar a preparação.
+4. **Partida**: melhor de 3 rounds (mínimo 3). Após o 3º round, líder único com 2+
+   vitórias é campeão; se empatar, rounds extras até desempatar. Vence o round o último
+   sobrevivente; se todos explodirem juntos, é empate e ninguém pontua.
+5. **Controles**: joystick virtual à esquerda (arraste para dirigir); dois botões de
+   poder à direita, com recarga (cooldown) visível. Bater nos outros tira vida conforme
+   a velocidade/massa — explodiu, está fora do round.
+
+## Robôs e poderes (2 por robô, com cooldown)
+
+| Robô | Vida | Poder 1 | Poder 2 |
+|---|---|---|---|
+| TRITURADOR | 125 | Serra frontal (dano contínuo à frente, 2,6 s) | Turbo (arrancada) |
+| MARTELO | 150 | Martelo giratório (dano + empurrão em volta) | Onda de choque (empurra todos perto) |
+| LANÇADOR | 105 | Míssil teleguiado | Mina terrestre (até 3, explode ao encostar) |
+| TESLA | 110 | Arco elétrico em cadeia (até 3 robôs) | Pulso EMP (atordoa perto + escudo) |
+
+## Arquitetura
+
+- `Game.java` — simulação autoritativa (física simples, colisões com dano, poderes,
+  projéteis, minas, IA dos robôs de treino, regras de placar/campeão).
+- `Net.java` — rede local por UDP: descoberta por broadcast (porta 47777), jogo na
+  porta 47778. Host autoritativo: clientes enviam inputs, host simula e transmite o
+  estado a 25 Hz; cliente interpola as posições. Handshake confere a versão.
+  Timeout de 7 s trata desconexão sem travar a partida dos outros.
+- `MainActivity.java` — telas (menu, scan, lobby, treino, arena), renderização Canvas,
+  HUD, joystick/botões touch, partículas, tremida de tela.
+- `Audio.java` — música em loop (MediaPlayer) + SFX (SoundPool), botão de mudo.
+- `Score.java` — tabela de pontuação do multiplayer (identidade por UUID de
+  instalação, merge maior-vence, anti-duplicação por ID de partida).
+- `Nickname.java` — escolha do nickname (v1.4): flag de primeira escolha,
+  validação do campo e extração do nome do dono do nome do
+  dispositivo/Bluetooth, sem permissão invasiva.
+- Assets gerados por script em `tools/`: `gerar_sprites.py` (16 sprites de robôs
+  4 tipos × 4 cores, piso da arena, fundo do menu, ícone — PIL) e `gerar_audio.py`
+  (música agressiva em loop + 14 SFX sintetizados em WAV).
+- Nome do piloto, último robô, mudo, ID do celular e tabela de pontuação ficam
+  salvos (SharedPreferences).
+
+## Testes feitos
+
+- Compilação limpa e assinatura verificada; manifest/permissões conferidos
+  (INTERNET, ACCESS_NETWORK_STATE, ACCESS_WIFI_STATE, CHANGE_WIFI_MULTICAST_STATE).
+- Teste headless das regras de campeão (melhor de 3 + desempates) e simulação de
+  partidas completas IA × IA (4 robôs): partidas terminam em ~3 rounds, ~70 s simulados.
+- v1.1: 300 partidas headless (2–4 robôs, todos os tipos, humano aleatório em metade)
+  sem exceção/NaN antes e depois da correção; estresse de concorrência reproduziu o
+  crash da v1.0 (CME na thread de UI) e rodou 60 s limpo com a trava única da v1.1.
+- v1.2: 120 partidas headless IA × IA (2–4 robôs, todos os tipos), 726 mortes/
+  explosões, média de 3,02 rounds/partida, sem exceção/NaN e sempre com campeão;
+  lógica de vida do destroço conferida (expira em ~4 s, teto de 8).
+- v1.3: 25 testes headless da pontuação, todos passando — começo em 0, campeão
+  soma exatamente +1, anti-duplicação por ID de partida (inclusive após
+  salvar/carregar), revanche conta de novo, sincronização A↔B, propagação
+  A→B→C, maior valor vence (tabela velha não rebaixa), nickname mais recente
+  vence mantendo pontos, ordenação, treino sem ID de partida não soma nem
+  adiciona bots, sync limitado a 50 entradas sempre incluindo o próprio
+  jogador e o líder; regressão de 60 partidas IA × IA sem exceção. Strings
+  acentuadas conferidas no dex (PONTUAÇÃO, Pontuação total, É O CAMPEÃO).
+- v1.4: 35 testes headless do nickname, todos passando — extração de nome de
+  "Galaxy de Bruno", "Galaxy S23 Ultra de Bruno Silva", "Celular do Bruno",
+  "Telefone da Maria Clara", "Bruno's Galaxy"/"Bruno’s iPhone", nome puro de
+  Bluetooth; sem sugestão para "SM-S918B", "Galaxy S23", "iPhone",
+  "Pixel 8 Pro", "Android", "Meu celular", "Moto G84", "Redmi Note 13";
+  prioridade dispositivo > Bluetooth; flag de primeira escolha (pede uma vez,
+  depois não); valor inicial salvo > sugestão > vazio; confirmar vazio usa o
+  fallback e sem fallback não confirma; corte de 14 sem partir palavra.
+  Regressão de 60 partidas IA × IA sem exceção e sempre com campeão.
+  Permissões conferidas no APK: nenhuma nova (sem permissão de Bluetooth).
+- v1.5: 27 testes headless, todos passando — protocolo simulado entregando
+  os pacotes aos tratadores de mensagem (a sandbox bloqueia envio UDP):
+  cliente entra na partida só com `STATE` quando o `LOBBY` de início se
+  perde, ACK de entrada via `INPUT`/`IN` libera a contagem do host, ACK de
+  partida antiga não libera a nova, pacote velho/fora de ordem ignorado,
+  `PING` de cliente preso no lobby gera resposta lobby+estado, revanche
+  volta ao lobby e entra de novo com ID novo; pontuação não soma duas
+  vezes a mesma partida; regressão de 60 partidas IA × IA com campeão;
+  medição de texto do pior caso do slot do lobby (nickname de 14 caracteres
+  largos + LANÇADOR + ✓) cabendo na coluna em 2400×1080 e 1280×720.
+- v1.6: 28 testes headless, todos passando — preparação expira em ~15 s e
+  força a entrada com o robô selecionado, todos aceitando começa antes do
+  relógio, cancelar volta ao lobby sem matchId/ponto, trocar de robô na
+  preparação desmarca o pronto (no lobby normal mantém), convidado que cai
+  espera reconexão e só cancela no fim se ficar <2 conectados, cliente entra
+  na preparação pelo `LOBBY`/`STATE` periódico com relógio sincronizado e
+  vê quem já aceitou, `SET` velho fora de ordem ignorado, cancelamento chega
+  ao cliente, pontuação não duplica, regressão de 60 partidas IA × IA com
+  campeão. Strings novas conferidas no dex (ACEITAR E ENTRAR, PREPARAÇÃO).
+- **Não** testado em aparelho real nem em LAN real com 2+ celulares — layout, toque,
+  desempenho e a descoberta na Wi-Fi só se confirmam no teste do Bruno.
+  (O teste real da v1.4 confirmou descoberta/lobby na Wi-Fi do Bruno e
+  revelou o bug de início corrigido na v1.5.)
+
+## Revisão local após a v1.6
+
+- O host ignora movimento e poderes de partidas anteriores. Ao liberar uma vaga, descarta a sequência de escolha de robô do antigo jogador. A verificação de desconexão por inatividade usa a mesma trava da simulação.
+- Mesmo nos rounds extras, o campeão precisa de pelo menos duas vitórias e liderança isolada.
+- Os scripts de build conferem as ferramentas antes de limpar a pasta de trabalho e verificam a assinatura antes de substituir os APKs.
+
+### Testes sem Android SDK
+
+Com JDK 17 ou superior, execute na raiz do projeto em Bash ou PowerShell:
+
+```
+javac --release 11 -encoding UTF-8 -d build/tests -sourcepath app/src/main/java tools/Regression.java
+java -cp build/tests com.bruno.smash.Regression
+```
+
+O teste usa UDP em 127.0.0.1 para a entrada na sala. A descoberta por Wi-Fi, a interface e a partida entre aparelhos ainda precisam de validação em celulares.

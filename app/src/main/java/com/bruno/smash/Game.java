@@ -1,0 +1,668 @@
+package com.bruno.smash;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+
+/** Simulação autoritativa do S.M.A.S.H. (roda no host; no treino, no próprio aparelho). */
+public class Game {
+    public static final String VERSION = "1.6";
+    public static final int VERSION_CODE = 7;
+    public static final float ARENA_W = 1600f, ARENA_H = 1000f, WALL = 52f;
+    public static final int MAX_PLAYERS = 4;
+
+    public static final int PH_LOBBY = 0, PH_COUNTDOWN = 1, PH_FIGHT = 2, PH_ROUND_END = 3, PH_MATCH_END = 4;
+    /** Preparação (v1.6): host tocou INICIAR, todos têm até 15 s no lobby
+     *  para escolher o robô e aceitar; quem não aceitar entra forçado com
+     *  o robô selecionado. A tela continua sendo o lobby. */
+    public static final int PH_PREP = 5;
+    public static final float PREP_SECONDS = 15f;
+    // Retornos de updatePreparation()
+    public static final int PREP_CONTINUA = 0, PREP_COMECA = 1, PREP_CANCELA = 2;
+
+    // Tipos de robo: nome, vida, velocidade, massa, raio
+    public static final String[] TYPE_NAMES = {"TRITURADOR", "MARTELO", "LANÇADOR", "TESLA"};
+    public static final String[] TYPE_DESC = {
+        "Serra frontal + Turbo", "Martelo giratório + Onda de choque",
+        "Míssil teleguiado + Mina terrestre", "Arco elétrico + Pulso EMP"};
+    public static final String[][] POWER_NAMES = {
+        {"SERRA", "TURBO"}, {"MARTELO", "ONDA"}, {"MÍSSIL", "MINA"}, {"ARCO", "EMP"}};
+    public static final float[] TYPE_HP = {125f, 150f, 105f, 110f};
+    public static final float[] TYPE_SPEED = {355f, 295f, 335f, 345f};
+    public static final float[] TYPE_MASS = {1.1f, 1.5f, 1.0f, 1.0f};
+    public static final float[] CD1 = {6f, 3.6f, 5f, 5f};
+    public static final float[] CD2 = {5f, 8f, 6f, 9f};
+    public static final int[] SLOT_COLORS = {0xFFDC2828, 0xFF286EF0, 0xFF28BE50, 0xFFF5BE1E};
+
+    // Codigos de evento (som + efeito visual nos clientes)
+    public static final int EV_HIT = 1, EV_EXPLOSION = 2, EV_SAW = 3, EV_TURBO = 4, EV_HAMMER = 5,
+        EV_WAVE = 6, EV_MISSILE = 7, EV_MINE = 8, EV_TESLA = 9, EV_EMP = 10, EV_DAMAGE = 11,
+        EV_COUNT = 12, EV_GO = 13, EV_VICTORY = 14, EV_MINE_BOOM = 15;
+
+    public static class Player {
+        public int slot; public String name = "?"; public int type = 0;
+        public boolean ready = false, ai = false, connected = true;
+        public int wins = 0;
+        /** ID único de instalação do celular deste jogador (pontuação);
+         *  vazio para IA/treino. Nunca aparece na tela. */
+        public String deviceId = "";
+        public Player(int slot) { this.slot = slot; }
+    }
+
+    public static class Robot {
+        public int slot, type;
+        public float x, y, vx, vy, angle;         // posicao simulada (host) / alvo (cliente)
+        public float rx, ry, rangle;              // posicao renderizada (interpolada no cliente)
+        public float hp, maxHp;
+        public boolean alive = true;
+        public float cd1, cd2;                    // segundos restantes
+        public float sawTime, shieldTime, stunTime, hitFlash;
+        public float jx, jy;                      // input atual
+        public boolean wantP1, wantP2;
+        public float aiThink, aiTx, aiTy;
+        public float radius() { return 46f; }
+    }
+
+    public static class Projectile {
+        public float x, y, vx, vy, angle, life; public int owner, target = -1;
+    }
+
+    public static class Mine {
+        public float x, y, armTime; public int owner;
+    }
+
+    public static class Event {
+        public int code, slot; public float x, y, amount;
+        public Event(int c, float x, float y, float a, int s) { code = c; this.x = x; this.y = y; amount = a; slot = s; }
+    }
+
+    public final Player[] players = new Player[MAX_PLAYERS];
+    public final Robot[] robots = new Robot[MAX_PLAYERS];
+    public final List<Projectile> projectiles = new ArrayList<>();
+    public final List<Mine> mines = new ArrayList<>();
+    public final List<Event> events = new ArrayList<>();
+    public int phase = PH_LOBBY;
+    public int round = 0;
+    public float phaseTimer = 0f;
+    public int roundWinner = -1;   // -1 empate/nenhum
+    public int champion = -1;
+    public boolean training = false;
+    /** ID único da partida LAN atual (gerado pelo host ao iniciar; revanche
+     *  gera outro). Vazio fora de partida multiplayer. Serve para a
+     *  pontuação somar uma única vez por partida. */
+    public String matchId = "";
+    private final Random rnd = new Random();
+    private final float[][] pairHitCd = new float[MAX_PLAYERS][MAX_PLAYERS];
+    private int lastCountShown = 99;
+    private int lastPrepCountShown = 99;
+
+    public Game() {
+        for (int i = 0; i < MAX_PLAYERS; i++) { players[i] = null; robots[i] = null; }
+    }
+
+    public int playerCount() {
+        int n = 0; for (Player p : players) if (p != null) n++; return n;
+    }
+
+    public int freeSlot() {
+        for (int i = 0; i < MAX_PLAYERS; i++) if (players[i] == null) return i;
+        return -1;
+    }
+
+    public Player addPlayer(String name, int type, boolean ai) {
+        int s = freeSlot(); if (s < 0) return null;
+        Player p = new Player(s); p.name = sanitize(name); p.type = clampType(type); p.ai = ai;
+        p.ready = ai; players[s] = p; return p;
+    }
+
+    public static String sanitize(String n) {
+        if (n == null) return "Jogador";
+        n = n.replaceAll("[|;,\\n\\r]", " ").trim();
+        if (n.isEmpty()) n = "Jogador";
+        return n.length() > 14 ? n.substring(0, 14) : n;
+    }
+
+    public static int clampType(int t) { return Math.max(0, Math.min(3, t)); }
+
+    /** Regra da partida: minimo 3 rounds; campeao = lider unico com 2+ vitorias apos o 3o
+     *  round; se empatar, rounds extras ate surgir um lider unico. Retorna slot ou -1. */
+    public static int championOf(int[] wins, int roundsPlayed) {
+        if (roundsPlayed < 3) return -1;
+        int best = -1, bestWins = -1; boolean tie = false;
+        for (int i = 0; i < wins.length; i++) {
+            if (wins[i] > bestWins) { bestWins = wins[i]; best = i; tie = false; }
+            else if (wins[i] == bestWins && wins[i] > 0) tie = true;
+        }
+        if (tie || bestWins < 2) return -1;
+        return best;
+    }
+
+    public void startMatch() {
+        for (Player p : players) if (p != null) p.wins = 0;
+        round = 0; champion = -1;
+        startRound();
+    }
+
+    // ---------------- preparação de 15 s (v1.6, só multiplayer) ----------------
+    /** Host tocou INICIAR PARTIDA: abre a preparação no lobby. Ninguém
+     *  começa pronto (nem o host): cada um escolhe o robô e aceita.
+     *  O ID da partida só nasce quando a partida realmente começa, então
+     *  cancelar a preparação não gera partida nem ponto. */
+    public void startPreparation() {
+        phase = PH_PREP;
+        phaseTimer = PREP_SECONDS;
+        lastPrepCountShown = 99;
+        round = 0; champion = -1; roundWinner = -1;
+        matchId = "";
+        projectiles.clear(); mines.clear(); events.clear();
+        for (int i = 0; i < MAX_PLAYERS; i++) {
+            robots[i] = null;
+            if (players[i] != null) {
+                players[i].wins = 0;
+                players[i].ready = players[i].ai;
+            }
+        }
+    }
+
+    /** Host cancelou a preparação: volta ao lobby normal, sem partida.
+     *  Host (slot 0) volta a constar pronto, como no lobby de sempre;
+     *  os convidados desmarcam e tocam PRONTO de novo quando quiserem. */
+    public void cancelPreparation() {
+        phase = PH_LOBBY;
+        phaseTimer = 0f;
+        matchId = "";
+        for (Player p : players)
+            if (p != null) p.ready = p.ai || p.slot == 0;
+    }
+
+    /** Troca o robô de um jogador. Durante a preparação, trocar desmarca
+     *  o pronto: precisa aceitar de novo com o robô novo. */
+    public void chooseType(int slot, int type) {
+        if (slot < 0 || slot >= MAX_PLAYERS || players[slot] == null) return;
+        players[slot].type = clampType(type);
+        if (phase == PH_PREP) players[slot].ready = false;
+    }
+
+    public int connectedHumans() {
+        int n = 0;
+        for (Player p : players) if (p != null && !p.ai && p.connected) n++;
+        return n;
+    }
+
+    /** Todos os humanos conectados aceitaram? (Desconectado não segura a
+     *  partida: ele entra forçado ao reconectar/receber o estado.) */
+    public boolean allHumansReady() {
+        boolean any = false;
+        for (Player p : players) {
+            if (p == null || p.ai || !p.connected) continue;
+            any = true;
+            if (!p.ready) return false;
+        }
+        return any;
+    }
+
+    /** Avança o relógio da preparação (só o host chama; o cliente só
+     *  exibe o tempo transmitido). Retorna PREP_COMECA quando todos
+     *  aceitaram ou o tempo acabou (quem não aceitou entra forçado com
+     *  o robô selecionado), PREP_CANCELA se sobrou menos de 2 humanos
+     *  conectados, senão PREP_CONTINUA. */
+    public int updatePreparation(float dt) {
+        if (phase != PH_PREP) return PREP_CONTINUA;
+        if (!(dt > 0f)) dt = 0f;
+        if (dt > 0.1f) dt = 0.1f;
+        phaseTimer -= dt;
+        int shown = (int) Math.ceil(phaseTimer);
+        if (shown != lastPrepCountShown && shown >= 1 && shown <= 3) {
+            lastPrepCountShown = shown;
+            emit(EV_COUNT, 0, 0, shown, -1); // bip nos últimos 3 s
+        }
+        boolean todosProntos = allHumansReady();
+        if (!todosProntos && phaseTimer > 0f) return PREP_CONTINUA;
+        // sobrou menos de 2 conectados: espera o relógio (o convidado
+        // pode reconectar); só cancela quando o tempo acabar
+        if (connectedHumans() < 2)
+            return phaseTimer > 0f ? PREP_CONTINUA : PREP_CANCELA;
+        return PREP_COMECA;
+    }
+
+    public void startRound() {
+        round++;
+        projectiles.clear(); mines.clear();
+        float[][] spawns = {{220, 220}, {ARENA_W - 220, 220}, {220, ARENA_H - 220}, {ARENA_W - 220, ARENA_H - 220}};
+        for (int i = 0; i < MAX_PLAYERS; i++) {
+            if (players[i] == null) { robots[i] = null; continue; }
+            Robot r = new Robot();
+            r.slot = i; r.type = players[i].type;
+            r.x = r.rx = spawns[i][0]; r.y = r.ry = spawns[i][1];
+            r.angle = r.rangle = (float) Math.atan2(ARENA_H / 2 - r.y, ARENA_W / 2 - r.x);
+            r.maxHp = r.hp = TYPE_HP[r.type];
+            r.alive = true;
+            robots[i] = r;
+        }
+        phase = PH_COUNTDOWN; phaseTimer = 3.6f; lastCountShown = 99; roundWinner = -1;
+    }
+
+    public void setInput(int slot, float jx, float jy, boolean p1, boolean p2) {
+        if (slot < 0 || slot >= MAX_PLAYERS || robots[slot] == null) return;
+        Robot r = robots[slot];
+        if (Float.isNaN(jx) || Float.isInfinite(jx)) jx = 0;
+        if (Float.isNaN(jy) || Float.isInfinite(jy)) jy = 0;
+        float m = (float) Math.hypot(jx, jy);
+        if (m > 1f) { jx /= m; jy /= m; }
+        r.jx = jx; r.jy = jy;
+        if (p1) r.wantP1 = true;
+        if (p2) r.wantP2 = true;
+    }
+
+    private void emit(int code, float x, float y, float amount, int slot) {
+        if (events.size() < 60) events.add(new Event(code, x, y, amount, slot));
+    }
+
+    public void update(float dt) {
+        if (!(dt > 0f)) return;
+        if (dt > 0.1f) dt = 0.1f;
+        if (phase == PH_COUNTDOWN) {
+            phaseTimer -= dt;
+            int shown = (int) Math.ceil(phaseTimer - 0.6f);
+            if (shown != lastCountShown && shown >= 1 && shown <= 3) {
+                lastCountShown = shown; emit(EV_COUNT, 0, 0, shown, -1);
+            }
+            if (phaseTimer <= 0.6f && lastCountShown != 0) { lastCountShown = 0; emit(EV_GO, 0, 0, 0, -1); }
+            if (phaseTimer <= 0f) { phase = PH_FIGHT; }
+            return;
+        }
+        if (phase == PH_ROUND_END) {
+            updateProjectiles(dt); updateRobots(dt, false);
+            phaseTimer -= dt;
+            if (phaseTimer <= 0f) {
+                int[] wins = new int[MAX_PLAYERS];
+                for (int i = 0; i < MAX_PLAYERS; i++) wins[i] = players[i] == null ? 0 : players[i].wins;
+                champion = championOf(wins, round);
+                if (champion >= 0) {
+                    phase = PH_MATCH_END; phaseTimer = 0f;
+                    emit(EV_VICTORY, 0, 0, 0, champion);
+                } else startRound();
+            }
+            return;
+        }
+        if (phase != PH_FIGHT) return;
+
+        for (int i = 0; i < MAX_PLAYERS; i++)
+            for (int j = 0; j < MAX_PLAYERS; j++)
+                if (pairHitCd[i][j] > 0) pairHitCd[i][j] -= dt;
+
+        for (Robot r : robots) {
+            if (r == null || !r.alive) continue;
+            Player p = players[r.slot];
+            if (p != null && p.ai) aiControl(r, dt);
+            if (p != null && !p.connected && !p.ai) { r.jx = 0; r.jy = 0; }
+            if (r.cd1 > 0) r.cd1 -= dt;
+            if (r.cd2 > 0) r.cd2 -= dt;
+            if (r.sawTime > 0) r.sawTime -= dt;
+            if (r.shieldTime > 0) r.shieldTime -= dt;
+            if (r.stunTime > 0) r.stunTime -= dt;
+            if (r.hitFlash > 0) r.hitFlash -= dt;
+            if (r.wantP1) { r.wantP1 = false; usePower(r, 1); }
+            if (r.wantP2) { r.wantP2 = false; usePower(r, 2); }
+        }
+        updateRobots(dt, true);
+        collideRobots();
+        sawDamage(dt);
+        updateProjectiles(dt);
+        updateMines(dt);
+
+        int alive = 0, lastAlive = -1;
+        for (Robot r : robots) if (r != null && r.alive) { alive++; lastAlive = r.slot; }
+        if (alive <= 1 && playerCount() >= 2) {
+            roundWinner = alive == 1 ? lastAlive : -1;
+            if (roundWinner >= 0 && players[roundWinner] != null) players[roundWinner].wins++;
+            phase = PH_ROUND_END; phaseTimer = 4.2f;
+        }
+    }
+
+    private void updateRobots(float dt, boolean control) {
+        for (Robot r : robots) {
+            if (r == null || !r.alive) continue;
+            if (control && r.stunTime <= 0) {
+                float mag = (float) Math.hypot(r.jx, r.jy);
+                if (mag > 0.12f) {
+                    float target = (float) Math.atan2(r.jy, r.jx);
+                    r.angle = turnToward(r.angle, target, 7.5f * dt);
+                    float accel = 1500f;
+                    r.vx += r.jx * accel * dt;
+                    r.vy += r.jy * accel * dt;
+                }
+            }
+            float damp = (float) Math.exp(-2.1f * dt);
+            r.vx *= damp; r.vy *= damp;
+            float maxV = TYPE_SPEED[r.type] * 1.55f; // permite impulso de turbo/colisao
+            float sp = (float) Math.hypot(r.vx, r.vy);
+            float cruise = TYPE_SPEED[r.type];
+            if (sp > cruise && control) { // atrito extra acima da velocidade de cruzeiro
+                float f = (float) Math.exp(-1.6f * dt);
+                float ns = cruise + (sp - cruise) * f;
+                r.vx *= ns / sp; r.vy *= ns / sp; sp = ns;
+            }
+            if (sp > maxV) { r.vx *= maxV / sp; r.vy *= maxV / sp; }
+            r.x += r.vx * dt; r.y += r.vy * dt;
+            float rad = r.radius();
+            if (r.x < WALL + rad) { r.x = WALL + rad; if (r.vx < 0) { wallHit(r, -r.vx); r.vx = -r.vx * 0.45f; } }
+            if (r.x > ARENA_W - WALL - rad) { r.x = ARENA_W - WALL - rad; if (r.vx > 0) { wallHit(r, r.vx); r.vx = -r.vx * 0.45f; } }
+            if (r.y < WALL + rad) { r.y = WALL + rad; if (r.vy < 0) { wallHit(r, -r.vy); r.vy = -r.vy * 0.45f; } }
+            if (r.y > ARENA_H - WALL - rad) { r.y = ARENA_H - WALL - rad; if (r.vy > 0) { wallHit(r, r.vy); r.vy = -r.vy * 0.45f; } }
+            r.rx = r.x; r.ry = r.y; r.rangle = r.angle;
+        }
+    }
+
+    private void wallHit(Robot r, float impact) {
+        if (impact > 430f) {
+            float dmg = (impact - 430f) * 0.035f;
+            damage(r, dmg, -1);
+            emit(EV_HIT, r.x, r.y, dmg, r.slot);
+        }
+    }
+
+    private void collideRobots() {
+        for (int i = 0; i < MAX_PLAYERS; i++) {
+            Robot a = robots[i]; if (a == null || !a.alive) continue;
+            for (int j = i + 1; j < MAX_PLAYERS; j++) {
+                Robot b = robots[j]; if (b == null || !b.alive) continue;
+                float dx = b.x - a.x, dy = b.y - a.y;
+                float dist = (float) Math.hypot(dx, dy);
+                float min = a.radius() + b.radius();
+                if (dist >= min || dist < 0.01f) continue;
+                float nx = dx / dist, ny = dy / dist;
+                float overlap = (min - dist) / 2f;
+                float ma = TYPE_MASS[a.type], mb = TYPE_MASS[b.type];
+                a.x -= nx * overlap * (mb / (ma + mb)) * 2f * 0.5f;
+                a.y -= ny * overlap * (mb / (ma + mb)) * 2f * 0.5f;
+                b.x += nx * overlap * (ma / (ma + mb)) * 2f * 0.5f;
+                b.y += ny * overlap * (ma / (ma + mb)) * 2f * 0.5f;
+                float rvx = b.vx - a.vx, rvy = b.vy - a.vy;
+                float rel = rvx * nx + rvy * ny; // negativo = aproximando
+                if (rel < 0) {
+                    float impulse = -(1.55f) * rel / (1f / ma + 1f / mb);
+                    a.vx -= impulse / ma * nx; a.vy -= impulse / ma * ny;
+                    b.vx += impulse / mb * nx; b.vy += impulse / mb * ny;
+                    float impact = -rel;
+                    if (impact > 150f && pairHitCd[i][j] <= 0) {
+                        pairHitCd[i][j] = pairHitCd[j][i] = 0.35f;
+                        float base = (impact - 150f) * 0.045f;
+                        float dmgB = base * (ma / mb) * (a.sawTime > 0 ? 1.5f : 1f);
+                        float dmgA = base * (mb / ma) * (b.sawTime > 0 ? 1.5f : 1f);
+                        // quem bate mais rapido na direcao do outro causa mais dano
+                        float aToward = Math.max(0, a.vx * nx + a.vy * ny);
+                        float bToward = Math.max(0, -(b.vx * nx + b.vy * ny));
+                        dmgB *= 0.5f + aToward / Math.max(1f, aToward + bToward);
+                        dmgA *= 0.5f + bToward / Math.max(1f, aToward + bToward);
+                        damage(b, dmgB, i); damage(a, dmgA, j);
+                        emit(EV_HIT, (a.x + b.x) / 2, (a.y + b.y) / 2, Math.max(dmgA, dmgB), -1);
+                        if (dmgB >= 3) emit(EV_DAMAGE, b.x, b.y - 50, dmgB, j);
+                        if (dmgA >= 3) emit(EV_DAMAGE, a.x, a.y - 50, dmgA, i);
+                    }
+                }
+            }
+        }
+    }
+
+    private void sawDamage(float dt) {
+        for (Robot r : robots) {
+            if (r == null || !r.alive || r.sawTime <= 0) continue;
+            float fx = r.x + (float) Math.cos(r.angle) * 78f;
+            float fy = r.y + (float) Math.sin(r.angle) * 78f;
+            for (Robot o : robots) {
+                if (o == null || !o.alive || o == r) continue;
+                if (Math.hypot(o.x - fx, o.y - fy) < o.radius() + 34f) {
+                    float dmg = 26f * dt;
+                    damage(o, dmg, r.slot);
+                    o.vx += Math.cos(r.angle) * 260f * dt * 4f;
+                    o.vy += Math.sin(r.angle) * 260f * dt * 4f;
+                    if (rnd.nextFloat() < dt * 14f) emit(EV_HIT, fx, fy, 2, o.slot);
+                }
+            }
+        }
+    }
+
+    public void damage(Robot r, float dmg, int fromSlot) {
+        if (r == null || !r.alive || !(dmg > 0)) return;
+        if (r.shieldTime > 0) dmg *= 0.35f;
+        r.hp -= dmg; r.hitFlash = 0.12f;
+        if (r.hp <= 0) {
+            r.hp = 0; r.alive = false;
+            emit(EV_EXPLOSION, r.x, r.y, 0, r.slot);
+        }
+    }
+
+    private void usePower(Robot r, int which) {
+        if (!r.alive || r.stunTime > 0 || phase != PH_FIGHT) return;
+        if (which == 1 && r.cd1 > 0) return;
+        if (which == 2 && r.cd2 > 0) return;
+        switch (r.type) {
+            case 0: // TRITURADOR
+                if (which == 1) { r.cd1 = CD1[0]; r.sawTime = 2.6f; emit(EV_SAW, r.x, r.y, 0, r.slot); }
+                else {
+                    r.cd2 = CD2[0];
+                    r.vx += Math.cos(r.angle) * 620f; r.vy += Math.sin(r.angle) * 620f;
+                    emit(EV_TURBO, r.x, r.y, 0, r.slot);
+                }
+                break;
+            case 1: // MARTELO
+                if (which == 1) {
+                    r.cd1 = CD1[1]; emit(EV_HAMMER, r.x, r.y, r.angle, r.slot);
+                    for (Robot o : robots) {
+                        if (o == null || !o.alive || o == r) continue;
+                        float d = (float) Math.hypot(o.x - r.x, o.y - r.y);
+                        if (d < 175f) {
+                            float dmg = 17f * (1f - d / 260f);
+                            damage(o, dmg, r.slot);
+                            float nx = (o.x - r.x) / Math.max(1, d), ny = (o.y - r.y) / Math.max(1, d);
+                            o.vx += nx * 560f / TYPE_MASS[o.type]; o.vy += ny * 560f / TYPE_MASS[o.type];
+                            emit(EV_DAMAGE, o.x, o.y - 50, dmg, o.slot);
+                        }
+                    }
+                } else {
+                    r.cd2 = CD2[1]; emit(EV_WAVE, r.x, r.y, 0, r.slot);
+                    for (Robot o : robots) {
+                        if (o == null || !o.alive || o == r) continue;
+                        float d = (float) Math.hypot(o.x - r.x, o.y - r.y);
+                        if (d < 300f) {
+                            float dmg = 11f * (1f - d / 420f);
+                            damage(o, dmg, r.slot);
+                            float nx = (o.x - r.x) / Math.max(1, d), ny = (o.y - r.y) / Math.max(1, d);
+                            o.vx += nx * 680f / TYPE_MASS[o.type]; o.vy += ny * 680f / TYPE_MASS[o.type];
+                            emit(EV_DAMAGE, o.x, o.y - 50, dmg, o.slot);
+                        }
+                    }
+                }
+                break;
+            case 2: // LANCADOR
+                if (which == 1) {
+                    r.cd1 = CD1[2];
+                    Projectile p = new Projectile();
+                    p.x = r.x + (float) Math.cos(r.angle) * 60f;
+                    p.y = r.y + (float) Math.sin(r.angle) * 60f;
+                    p.angle = r.angle;
+                    p.vx = (float) Math.cos(r.angle) * 520f; p.vy = (float) Math.sin(r.angle) * 520f;
+                    p.life = 4.5f; p.owner = r.slot;
+                    p.target = nearestEnemy(r);
+                    projectiles.add(p);
+                    emit(EV_MISSILE, r.x, r.y, 0, r.slot);
+                } else {
+                    int mineCount = 0;
+                    for (Mine m : mines) if (m.owner == r.slot) mineCount++;
+                    if (mineCount >= 3) return;
+                    r.cd2 = CD2[2];
+                    Mine m = new Mine();
+                    m.x = r.x - (float) Math.cos(r.angle) * 70f;
+                    m.y = r.y - (float) Math.sin(r.angle) * 70f;
+                    m.owner = r.slot; m.armTime = 0.8f;
+                    mines.add(m);
+                    emit(EV_MINE, m.x, m.y, 0, r.slot);
+                }
+                break;
+            case 3: // TESLA
+                if (which == 1) {
+                    r.cd1 = CD1[3]; emit(EV_TESLA, r.x, r.y, 0, r.slot);
+                    Robot cur = r; float range = 330f;
+                    List<Integer> hit = new ArrayList<>();
+                    for (int chain = 0; chain < 3; chain++) {
+                        Robot best = null; float bd = range;
+                        for (Robot o : robots) {
+                            if (o == null || !o.alive || o == r || hit.contains(o.slot)) continue;
+                            float d = (float) Math.hypot(o.x - cur.x, o.y - cur.y);
+                            if (d < bd) { bd = d; best = o; }
+                        }
+                        if (best == null) break;
+                        float dmg = 16f - chain * 4f;
+                        damage(best, dmg, r.slot);
+                        emit(EV_DAMAGE, best.x, best.y - 50, dmg, best.slot);
+                        emit(EV_TESLA, best.x, best.y, chain, best.slot);
+                        hit.add(best.slot); cur = best; range = 260f;
+                    }
+                } else {
+                    r.cd2 = CD2[3]; r.shieldTime = 3.2f; emit(EV_EMP, r.x, r.y, 0, r.slot);
+                    for (Robot o : robots) {
+                        if (o == null || !o.alive || o == r) continue;
+                        float d = (float) Math.hypot(o.x - r.x, o.y - r.y);
+                        if (d < 270f) {
+                            o.stunTime = Math.max(o.stunTime, 1.6f);
+                            damage(o, 6f, r.slot);
+                            emit(EV_DAMAGE, o.x, o.y - 50, 6, o.slot);
+                        }
+                    }
+                }
+                break;
+        }
+    }
+
+    private int nearestEnemy(Robot r) {
+        int best = -1; float bd = 1e9f;
+        for (Robot o : robots) {
+            if (o == null || !o.alive || o == r) continue;
+            float d = (float) Math.hypot(o.x - r.x, o.y - r.y);
+            if (d < bd) { bd = d; best = o.slot; }
+        }
+        return best;
+    }
+
+    private void updateProjectiles(float dt) {
+        for (int i = projectiles.size() - 1; i >= 0; i--) {
+            Projectile p = projectiles.get(i);
+            p.life -= dt;
+            Robot tgt = (p.target >= 0 && p.target < MAX_PLAYERS) ? robots[p.target] : null;
+            if (tgt != null && tgt.alive) {
+                float want = (float) Math.atan2(tgt.y - p.y, tgt.x - p.x);
+                p.angle = turnToward(p.angle, want, 3.4f * dt);
+            }
+            float sp = Math.min(760f, (float) Math.hypot(p.vx, p.vy) + 420f * dt);
+            p.vx = (float) Math.cos(p.angle) * sp; p.vy = (float) Math.sin(p.angle) * sp;
+            p.x += p.vx * dt; p.y += p.vy * dt;
+            boolean boom = p.life <= 0 || p.x < WALL || p.x > ARENA_W - WALL || p.y < WALL || p.y > ARENA_H - WALL;
+            for (Robot o : robots) {
+                if (o == null || !o.alive || o.slot == p.owner) continue;
+                if (Math.hypot(o.x - p.x, o.y - p.y) < o.radius() + 12f) { boom = true; break; }
+            }
+            if (boom) {
+                emit(EV_MINE_BOOM, p.x, p.y, 0, p.owner);
+                for (Robot o : robots) {
+                    if (o == null || !o.alive || o.slot == p.owner) continue;
+                    float d = (float) Math.hypot(o.x - p.x, o.y - p.y);
+                    if (d < 130f) {
+                        float dmg = 24f * (1f - d / 190f);
+                        damage(o, dmg, p.owner);
+                        float nx = (o.x - p.x) / Math.max(1, d), ny = (o.y - p.y) / Math.max(1, d);
+                        o.vx += nx * 420f / TYPE_MASS[o.type]; o.vy += ny * 420f / TYPE_MASS[o.type];
+                        emit(EV_DAMAGE, o.x, o.y - 50, dmg, o.slot);
+                    }
+                }
+                projectiles.remove(i);
+            }
+        }
+    }
+
+    private void updateMines(float dt) {
+        for (int i = mines.size() - 1; i >= 0; i--) {
+            Mine m = mines.get(i);
+            if (m.armTime > 0) { m.armTime -= dt; continue; }
+            for (Robot o : robots) {
+                if (o == null || !o.alive || o.slot == m.owner) continue;
+                if (Math.hypot(o.x - m.x, o.y - m.y) < o.radius() + 16f) {
+                    emit(EV_MINE_BOOM, m.x, m.y, 0, m.owner);
+                    float dmg = 26f;
+                    damage(o, dmg, m.owner);
+                    float d = Math.max(1f, (float) Math.hypot(o.x - m.x, o.y - m.y));
+                    o.vx += (o.x - m.x) / d * 620f / TYPE_MASS[o.type];
+                    o.vy += (o.y - m.y) / d * 620f / TYPE_MASS[o.type];
+                    emit(EV_DAMAGE, o.x, o.y - 50, dmg, o.slot);
+                    mines.remove(i);
+                    break;
+                }
+            }
+        }
+    }
+
+    private void aiControl(Robot r, float dt) {
+        r.aiThink -= dt;
+        int target = nearestEnemy(r);
+        if (target < 0) { r.jx = 0; r.jy = 0; return; }
+        Robot t = robots[target];
+        float dx = t.x - r.x, dy = t.y - r.y;
+        float dist = (float) Math.hypot(dx, dy);
+        if (r.aiThink <= 0) {
+            r.aiThink = 0.25f + rnd.nextFloat() * 0.3f;
+            // mira com erro e desvia as vezes; foge de minas proximas
+            float err = (rnd.nextFloat() - 0.5f) * 130f;
+            r.aiTx = t.x + t.vx * 0.35f + err;
+            r.aiTy = t.y + t.vy * 0.35f + err;
+            for (Mine m : mines) {
+                if (m.owner != r.slot && Math.hypot(m.x - r.x, m.y - r.y) < 150f) {
+                    r.aiTx = r.x + (r.x - m.x) * 2f; r.aiTy = r.y + (r.y - m.y) * 2f;
+                }
+            }
+            // poderes conforme distancia
+            if (r.cd1 <= 0 && rnd.nextFloat() < 0.75f) {
+                boolean use = false;
+                switch (r.type) {
+                    case 0: use = dist < 240f; break;
+                    case 1: use = dist < 165f; break;
+                    case 2: use = dist > 260f && dist < 900f; break;
+                    case 3: use = dist < 320f; break;
+                }
+                if (use) r.wantP1 = true;
+            }
+            if (r.cd2 <= 0 && rnd.nextFloat() < 0.6f) {
+                boolean use = false;
+                switch (r.type) {
+                    case 0: use = dist > 300f && dist < 650f; break;
+                    case 1: use = dist < 260f; break;
+                    case 2: use = dist < 420f; break;
+                    case 3: use = dist < 250f || r.hp < r.maxHp * 0.35f; break;
+                }
+                if (use) r.wantP2 = true;
+            }
+        }
+        float mx = r.aiTx - r.x, my = r.aiTy - r.y;
+        float m = (float) Math.hypot(mx, my);
+        if (m > 10f) { r.jx = mx / m; r.jy = my / m; }
+        // nao encosta na parede de proposito
+        if (r.x < WALL + 130 && r.jx < 0) r.jx = 0.3f;
+        if (r.x > ARENA_W - WALL - 130 && r.jx > 0) r.jx = -0.3f;
+        if (r.y < WALL + 130 && r.jy < 0) r.jy = 0.3f;
+        if (r.y > ARENA_H - WALL - 130 && r.jy > 0) r.jy = -0.3f;
+    }
+
+    public static float turnToward(float cur, float target, float maxStep) {
+        if (Float.isNaN(cur) || Float.isInfinite(cur)) cur = 0;
+        if (Float.isNaN(target) || Float.isInfinite(target)) return cur;
+        float twoPi = (float) (2 * Math.PI);
+        float diff = (target - cur) % twoPi;
+        if (diff > Math.PI) diff -= twoPi;
+        if (diff < -Math.PI) diff += twoPi;
+        if (diff > maxStep) diff = maxStep;
+        if (diff < -maxStep) diff = -maxStep;
+        float a = (cur + diff) % twoPi;
+        if (a > Math.PI) a -= twoPi;
+        if (a < -Math.PI) a += twoPi;
+        return a;
+    }
+}

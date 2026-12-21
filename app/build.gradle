@@ -1,0 +1,27 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.bruno.smash'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.bruno.smash'
+        minSdk 24
+        targetSdk 34
+        versionCode 7
+        versionName '1.6'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}
