@@ -1,7 +1,7 @@
 #!/bin/bash
 # S.M.A.S.H. - build manual sem Gradle (usa apenas o Android SDK local).
 # Uso: ./build-manual.sh
-# Saida: smash.apk e smash-v1.6.apk (assinados com a chave debug padrao)
+# Saida: smash-v1.6.apk (assinado com a chave debug padrao)
 set -e
 cd "$(dirname "$0")"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
@@ -17,9 +17,12 @@ done
 rm -rf build/manual
 mkdir -p build/manual/compiled build/manual/gen build/manual/classes build/manual/dex
 
+# Sem Gradle, o aapt2 precisa do pacote no manifesto intermediário.
+sed 's/<manifest /<manifest package="com.bruno.smash" /' app/src/main/AndroidManifest.xml > build/manual/AndroidManifest.xml
+
 "$BT/aapt2" compile --dir app/src/main/res -o build/manual/compiled.zip
 "$BT/aapt2" link -o build/manual/app-unsigned.apk -I "$PLAT" \
-  --manifest app/src/main/AndroidManifest.xml build/manual/compiled.zip \
+  --manifest build/manual/AndroidManifest.xml build/manual/compiled.zip \
   --auto-add-overlay --java build/manual/gen \
   --version-code 7 --version-name 1.6 --min-sdk-version 24 --target-sdk-version 34
 
@@ -44,7 +47,6 @@ fi
   --key-pass pass:android --out build/manual/app-signed.apk build/manual/app-aligned.apk
 
 "$BT/apksigner" verify build/manual/app-signed.apk
-cp build/manual/app-signed.apk smash.apk
 cp build/manual/app-signed.apk smash-v1.6.apk
-echo "OK: $(ls -lh smash.apk | awk '{print $5, $9}')"
+echo "OK: $(ls -lh smash-v1.6.apk | awk '{print $5, $9}')"
 echo "Assinatura verificada."

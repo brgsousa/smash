@@ -3,31 +3,29 @@
 Este pacote é o projeto completo do jogo (v1.6), já organizado para abrir
 no VS Code e continuar o desenvolvimento de lá, inclusive com o Codex.
 
-## 1. Importar
-1. Descompacte o zip numa pasta sua (ex.: `Documentos\smash`).
-2. No VS Code: **Arquivo → Abrir Pasta** e escolha a pasta `smash-vscode`
-   (a que contém este arquivo). Não é "importar projeto": é só abrir a pasta.
-3. O VS Code vai sugerir as extensões recomendadas do projeto — aceite:
-   **Codex** (OpenAI), **Extension Pack for Java** e **Gradle for Java**.
+## 1. Abrir o projeto no Linux
 
-## 2. Pré-requisitos para gerar o APK
-- **JDK 17 ou mais novo** instalado.
-- **Android SDK** com build-tools 34.0.0 e platform android-34.
-  O jeito mais fácil de ter isso é instalar o Android Studio uma vez e
-  baixar esses itens no SDK Manager dele; depois você nem precisa abrir
-  o Android Studio, o VS Code usa o SDK instalado.
-  No Windows o caminho padrão é `%LOCALAPPDATA%\Android\Sdk`
-  (ou defina a variável `ANDROID_HOME`).
+No VS Code, use **Arquivo → Abrir Pasta** e selecione a raiz do projeto,
+por exemplo `~/desenvolvimento/smash`. As extensões recomendadas estão em
+`.vscode/extensions.json`.
+
+## 2. Pré-requisitos
+
+- Bash, JDK 17 ou superior e `zip`.
+- Android SDK com Build Tools 34.0.0 e plataforma Android 34.
+
+O script procura o SDK em `ANDROID_HOME`, depois em `ANDROID_SDK_ROOT`.
+Se nenhuma variável estiver definida, procura em `~/Android/Sdk` e
+`~/android-sdk`.
 
 ## 3. Gerar o APK
-- No VS Code: **Ctrl+Shift+B** → tarefa "Gerar APK (build manual)".
-  No Windows roda `build.ps1`; no Linux/macOS, `build-manual.sh`.
-- Sai `smash.apk` (e `smash-v1.6.apk`) na raiz da pasta, assinado com a
-  chave debug. É só copiar pro celular e instalar por cima da versão
-  atual — nickname e pontuação são mantidos.
-- Alternativa: o projeto também é um projeto Gradle padrão
-  (`app/build.gradle`), então abre no Android Studio e na extensão
-  Gradle do VS Code, se preferir esse caminho.
+
+Pressione **Ctrl+Shift+B** para executar a tarefa **Gerar APK (build manual)**.
+No terminal, o comando equivalente é `bash ./build-manual.sh`.
+
+O arquivo `smash-v1.6.apk` fica na raiz do projeto. Para atualizar o jogo
+mantendo o nickname e a pontuação, use a mesma chave de assinatura da
+instalação anterior.
 
 ## 4. Continuar com o Codex
 - Abra a extensão do Codex no VS Code, entre com sua conta ChatGPT Plus
@@ -38,7 +36,6 @@ no VS Code e continuar o desenvolvimento de lá, inclusive com o Codex.
 - O **`README.md`** tem o histórico completo das versões 1.0 a 1.6.
 
 ## 5. Ao lançar uma versão nova
-Suba `versionCode` e `versionName` em três lugares, sempre juntos:
-`app/build.gradle`, `build.ps1` e `build-manual.sh`.
-Lembre que no multiplayer **todos os celulares precisam estar na mesma
-versão** para jogar juntos.
+Atualize `versionCode` e `versionName` em `app/build.gradle` e os valores
+correspondentes em `build-manual.sh`, incluindo o nome do APK.
+Todos os celulares precisam usar a mesma versão para jogar em rede.

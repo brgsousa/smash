@@ -44,17 +44,16 @@ Vitórias em rounds e treinos contra a IA não somam pontos.
 
 Instale o JDK 17 ou superior e o Android SDK com a plataforma Android 34 e
 Build Tools 34.0.0. Defina `ANDROID_HOME` com o caminho do SDK e deixe o JDK
-no `PATH` ou defina `JAVA_HOME`. No Linux e no macOS, instale também `zip`.
+no `PATH` ou defina `JAVA_HOME`. Instale também o utilitário `zip`.
 
-Na raiz do projeto, execute o comando do seu sistema.
+No Linux, execute na raiz do projeto
 
-| Sistema | Comando |
-|---|---|
-| Linux ou macOS | `bash build-manual.sh` |
-| Windows (PowerShell) | `.\build.ps1` |
+```bash
+bash ./build-manual.sh
+```
 
-Os scripts verificam a assinatura de depuração e geram `smash.apk` e
-`smash-v1.6.apk` na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
+O script verifica a assinatura de depuração e gera apenas `smash-v1.6.apk`
+na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
 
 **Para manter o nickname e a pontuação**, atualize o jogo por cima da instalação
 atual com um APK assinado pela mesma chave. Desinstalar e instalar de novo
@@ -62,7 +61,7 @@ gera outro identificador e perde o vínculo com os pontos anteriores.
 
 ## Testes sem Android SDK
 
-Com JDK 17 ou superior, execute na raiz do projeto em Bash ou PowerShell:
+Com JDK 17 ou superior, execute na raiz do projeto com o Bash.
 
 ```
 javac --release 11 -encoding UTF-8 -d build/tests -sourcepath app/src/main/java tools/Regression.java
@@ -98,7 +97,7 @@ os controles e a sincronização entre aparelhos precisam de testes em celulares
 
 - O host ignora movimento e poderes de partidas anteriores. Ao liberar uma vaga, descarta a sequência de escolha de robô do antigo jogador. A verificação de desconexão por inatividade usa a mesma trava da simulação.
 - Mesmo nos rounds extras, o campeão precisa de pelo menos duas vitórias e liderança isolada.
-- Os scripts de build conferem as ferramentas antes de limpar a pasta de trabalho e verificam a assinatura antes de substituir os APKs.
+- O script de build confere as ferramentas antes de limpar a pasta de trabalho e verifica a assinatura antes de substituir o APK.
 
 ## Histórico de versões
 

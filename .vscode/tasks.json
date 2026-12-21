@@ -3,10 +3,9 @@
   "tasks": [
     {
       "label": "Gerar APK (build manual)",
-      "type": "shell",
-      "windows": { "command": "powershell -ExecutionPolicy Bypass -File .\\build.ps1" },
-      "linux": { "command": "./build-manual.sh" },
-      "osx": { "command": "./build-manual.sh" },
+      "type": "process",
+      "command": "bash",
+      "args": ["./build-manual.sh"],
       "group": { "kind": "build", "isDefault": true },
       "problemMatcher": []
     }

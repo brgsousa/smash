@@ -26,7 +26,7 @@ landscape tela cheia. Versão atual: **1.6** (versionCode 7).
   é campeão; empate gera rounds extras. Round = último sobrevivente.
 - Multiplayer exige **mesma versão** em todos os celulares (handshake recusa
   versão diferente). Ao lançar versão nova, suba `versionCode`/`versionName`
-  em `app/build.gradle` E nos scripts `build.ps1`/`build-manual.sh`.
+  em `app/build.gradle` e em `build-manual.sh`.
 - Pontuação: +1 por partida vencida contra pessoas, nunca por round/bot;
   anti-duplicação por ID de partida; tabela sincroniza celular a celular.
 - Preparação de 15 s ao iniciar (v1.6): escolher robô + ACEITAR E ENTRAR;
@@ -39,9 +39,9 @@ landscape tela cheia. Versão atual: **1.6** (versionCode 7).
 - Robô morto vira destroço no chão, desenhado abaixo dos vivos, some em ~4 s.
 
 ## Build
-- VS Code: `Ctrl+Shift+B` roda o build manual (`build.ps1` no Windows,
-  `build-manual.sh` no Linux/macOS) e gera `smash.apk` assinado com a chave
-  debug. Requer JDK 17+ e Android SDK (build-tools 34.0.0, platform android-34).
+- VS Code: `Ctrl+Shift+B` executa `bash ./build-manual.sh` no Linux e gera
+  `smash-v1.6.apk` assinado com a chave de depuração. Requer JDK 17+, `zip`
+  e Android SDK (Build Tools 34.0.0 e plataforma Android 34).
 - Alternativa: projeto Gradle padrão (`app/build.gradle`, AGP 8.5.2) —
   abre no Android Studio e na extensão Gradle do VS Code.
 - Instalar por cima da versão anterior mantém nickname e pontuação.
