@@ -1,29 +1,123 @@
 # S.M.A.S.H. — Briga de Robôs na Arena
 
-Jogo Android de combate de robôs com rodas em arena, visão de cima (estilo GTA 2),
-multiplayer na rede local (LAN/Wi-Fi), até 4 jogadores. Pedido pelo Bruno em 20/12/2026.
+Combate de robôs com visão de cima para Android 7.0 ou superior. Treine contra
+a IA ou jogue com 2 a 4 pessoas na mesma rede Wi-Fi. Todos os celulares
+precisam usar a **mesma versão** do jogo.
 
-- Pacote: `com.bruno.smash` · minSdk 24 · targetSdk 34 · landscape, tela cheia
+**Versão 1.6** · `versionCode 7` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+
+## Como jogar
+
+1. **Menu**: na primeira abertura o jogo pede seu nickname (já sugerindo o nome
+   do dono do aparelho quando encontra); depois, edite tocando em
+   "Nickname: X ✎ EDITAR". Escolha CRIAR PARTIDA (host), PROCURAR PARTIDAS
+   NA REDE (cliente) ou TREINO CONTRA ROBÔS IA (solo, para testar sozinho).
+2. **LAN**: todos na mesma rede Wi-Fi e com a **mesma versão** do jogo. O cliente toca em
+   PROCURAR e a lista mostra as salas encontradas (nome do host, jogadores, versão).
+   Versão diferente é recusada com mensagem nos dois lados. Máximo de 4 jogadores.
+3. **Lobby**: cada um escolhe 1 dos 4 robôs (modelos podem repetir — a cor do jogador
+   diferencia: vermelho, azul, verde, amarelo), cliente toca em PRONTO, host toca
+   INICIAR PARTIDA e abre a **preparação de 15 s**: todo mundo confirma o robô e
+   toca ACEITAR E ENTRAR (todos aceitando começa na hora; quem não aceitar entra
+   forçado com o robô selecionado). O host pode cancelar a preparação.
+4. **Partida**: melhor de 3 rounds (mínimo 3). Após o 3º round, líder único com 2+
+   vitórias é campeão; caso contrário, há rounds extras até alguém cumprir os dois requisitos.
+   Vence o round o último
+   sobrevivente; se todos explodirem juntos, é empate e ninguém pontua.
+5. **Controles**: joystick virtual à esquerda (arraste para dirigir); dois botões de
+   poder à direita, com recarga (cooldown) visível. Bater nos outros tira vida conforme
+   a velocidade/massa — explodiu, está fora do round.
+
+Cada partida vencida contra pessoas vale **1 ponto** na tabela de **PONTUAÇÃO**.
+Vitórias em rounds e treinos contra a IA não somam pontos.
+
+## Robôs e poderes (2 por robô, com cooldown)
+
+| Robô | Vida | Poder 1 | Poder 2 |
+|---|---|---|---|
+| TRITURADOR | 125 | Serra frontal (dano contínuo à frente, 2,6 s) | Turbo (arrancada) |
+| MARTELO | 150 | Martelo giratório (dano + empurrão em volta) | Onda de choque (empurra todos perto) |
+| LANÇADOR | 105 | Míssil teleguiado | Mina terrestre (até 3, explode ao encostar) |
+| TESLA | 110 | Arco elétrico em cadeia (até 3 robôs) | Pulso EMP (atordoa perto + escudo) |
+
+## Como gerar o APK
+
+Instale o JDK 17 ou superior e o Android SDK com a plataforma Android 34 e
+Build Tools 34.0.0. Defina `ANDROID_HOME` com o caminho do SDK e deixe o JDK
+no `PATH` ou defina `JAVA_HOME`. No Linux e no macOS, instale também `zip`.
+
+Na raiz do projeto, execute o comando do seu sistema.
+
+| Sistema | Comando |
+|---|---|
+| Linux ou macOS | `bash build-manual.sh` |
+| Windows (PowerShell) | `.\build.ps1` |
+
+Os scripts verificam a assinatura de depuração e geram `smash.apk` e
+`smash-v1.6.apk` na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
+
+**Para manter o nickname e a pontuação**, atualize o jogo por cima da instalação
+atual com um APK assinado pela mesma chave. Desinstalar e instalar de novo
+gera outro identificador e perde o vínculo com os pontos anteriores.
+
+## Testes sem Android SDK
+
+Com JDK 17 ou superior, execute na raiz do projeto em Bash ou PowerShell:
+
+```
+javac --release 11 -encoding UTF-8 -d build/tests -sourcepath app/src/main/java tools/Regression.java
+java -cp build/tests com.bruno.smash.Regression
+```
+
+O teste usa UDP em `127.0.0.1` para a entrada na sala. A descoberta por Wi-Fi,
+os controles e a sincronização entre aparelhos precisam de testes em celulares.
+
+## Arquitetura
+
+- `Game.java` — simulação autoritativa (física simples, colisões com dano, poderes,
+  projéteis, minas, IA dos robôs de treino, regras de placar/campeão).
+- `Net.java` — rede local por UDP: descoberta por broadcast (porta 47777), jogo na
+  porta 47778. Host autoritativo: clientes enviam inputs, host simula e transmite o
+  estado a 25 Hz; cliente interpola as posições. Handshake confere a versão.
+  Timeout de 7 s trata desconexão sem travar a partida dos outros.
+- `MainActivity.java` — telas (menu, scan, lobby, treino, arena), renderização Canvas,
+  HUD, joystick/botões touch, partículas, tremida de tela.
+- `Audio.java` — música em loop (MediaPlayer) + SFX (SoundPool), botão de mudo.
+- `Score.java` — tabela de pontuação do multiplayer (identidade por UUID de
+  instalação, merge maior-vence, anti-duplicação por ID de partida).
+- `Nickname.java` — escolha do nickname (v1.4): flag de primeira escolha,
+  validação do campo e extração do nome do dono do nome do
+  dispositivo/Bluetooth, sem permissão invasiva.
+- Assets gerados por script em `tools/`: `gerar_sprites.py` (16 sprites de robôs
+  4 tipos × 4 cores, piso da arena, fundo do menu, ícone — PIL) e `gerar_audio.py`
+  (música agressiva em loop + 14 SFX sintetizados em WAV).
+- Nome do piloto, último robô, mudo, ID do celular e tabela de pontuação ficam
+  salvos (SharedPreferences).
+
+## Revisão local após a v1.6
+
+- O host ignora movimento e poderes de partidas anteriores. Ao liberar uma vaga, descarta a sequência de escolha de robô do antigo jogador. A verificação de desconexão por inatividade usa a mesma trava da simulação.
+- Mesmo nos rounds extras, o campeão precisa de pelo menos duas vitórias e liderança isolada.
+- Os scripts de build conferem as ferramentas antes de limpar a pasta de trabalho e verificam a assinatura antes de substituir os APKs.
+
+## Histórico de versões
+
 - **v1.6** (versionCode 7, 20/12/2026) — preparação de 15 s ao iniciar a
   partida no multiplayer: todo mundo escolhe o robô e aceita a entrada;
   quem não aceitar entra forçado com o robô selecionado.
-  APK: `smash.apk` / `smash-v1.6.apk`. Na LAN, todos na v1.6.
 - **v1.5** (versionCode 6, 20/12/2026) — correção do início da partida no
   multiplayer (cliente ficava preso no lobby) + layout do lobby sem
-  sobreposição. APK: `smash-v1.5.apk` preservado.
+  sobreposição.
 - **v1.4** (versionCode 5, 20/12/2026) — escolha do nickname na primeira
   abertura, com sugestão automática do nome do dono do aparelho.
-  APK: `smash-v1.4.apk` preservado.
 - **v1.3** (versionCode 4, 20/12/2026) — contador de pontuação do multiplayer
-  com tabela unificada entre celulares. APK: `smash-v1.3.apk` preservado.
+  com tabela unificada entre celulares.
 - **v1.2** (versionCode 3, 20/12/2026) — destroço do robô morto na camada do chão.
-  APK: `smash-v1.2.apk` preservado.
 - **v1.1** (versionCode 2, 20/12/2026) — correção de crash durante a partida (relatado
   pelo Bruno no treino contra IA) + acentuação completa dos textos.
-  APK: `smash-v1.1.apk` preservado (assinado com a chave debug padrão, `apksigner verify` OK).
-- **v1.0** (versionCode 1, 20/12/2026) — primeira versão completa (`smash-v1.0.apk` preservado).
+- **v1.0** (versionCode 1, 20/12/2026) — primeira versão completa.
 
-## Preparação de 15 s (v1.6)
+### Preparação de 15 s (v1.6)
 
 Pedido do Bruno após a primeira partida LAN completa (v1.5, Rafael venceu de
 2 a 1 e o ponto contou): o host tocava INICIAR e a partida começava na hora,
@@ -56,7 +150,7 @@ normal:
   preparação espera o relógio (reconexão) e cancela no fim se continuar
   assim. Treino contra IA não muda: começa instantâneo, sem os 15 s.
 
-## Correção da v1.5 (início da partida + layout do lobby)
+### Correção da v1.5 (início da partida + layout do lobby)
 
 Primeiro teste multiplayer real do Bruno (host) com o Rafael (cliente): a
 descoberta/lobby funcionaram, mas ao tocar INICIAR PARTIDA só o host entrou
@@ -75,7 +169,7 @@ Correção (entrada na partida garantida por vários caminhos):
 - O host **segura a contagem congelada** até cada cliente confirmar que
   entrou (ACK: `IN` explícito e o `INPUT` periódico, ambos com o ID da
   partida — ACK de partida antiga não libera a nova). Enquanto espera,
-  retransmite lobby+estado a cada 0,25 s e mostra "Aguardando <nome>
+  retransmite lobby+estado a cada 0,25 s e mostra "Aguardando [nome]
   entrar..." com botão VOLTAR AO LOBBY. Se alguém não entrar em 8 s, começa
   mesmo assim avisando, e o atrasado entra ao receber o estado.
 - Cliente no lobby pinga a cada 1 s; se a partida já começou, o host
@@ -100,7 +194,7 @@ Layout (screenshot do lobby com "Brunao" e "Rafinha fofo", ambos LANÇADOR):
   (nickname sem invadir o ★), tela de campeão/fim de round (fonte encolhe
   para caber), chips do HUD e placa de nome sobre o robô.
 
-## Nickname na primeira abertura (v1.4)
+### Nickname na primeira abertura (v1.4)
 
 Pedido do Bruno: ao iniciar o jogo pela primeira vez (inclusive na primeira
 vez com esta versão, para quem já tinha o jogo), pedir o nickname; depois não
@@ -130,7 +224,7 @@ pedir de novo, mas deixar editar; e tentar adiantar o nome do dono do celular.
   sincroniza o nome novo com os outros celulares, como na v1.3. O nickname é
   o mesmo no lobby, na arena e na tabela de pontuação.
 
-## Pontuação do multiplayer (v1.3)
+### Pontuação do multiplayer (v1.3)
 
 Pedido do Bruno: contador de partidas vencidas, só em multiplayer com pessoas.
 
@@ -170,7 +264,7 @@ Pedido do Bruno: contador de partidas vencidas, só em multiplayer com pessoas.
   carrega o ID no `JOIN`/`LOBBY`, o ID da partida no `LOBBY`/`STATE` e a
   mensagem `SCORE`; tudo sob a trava única `stateLock` da v1.1.
 
-## Ajuste da v1.2 (destroço no chão)
+### Ajuste da v1.2 (destroço no chão)
 
 Pedido do Bruno após testar a v1.1: o sprite do robô morto ficava por cima do robô
 vivo ao passar através dele. Agora, ao explodir, o robô vira um destroço no chão —
@@ -183,7 +277,7 @@ vida. Nasce do evento de explosão, que host, treino e clientes LAN já recebem
 UDP se perca no cliente; deduplicação por slot e teto de 8 destroços. Limpa ao
 virar o round ou sair da partida. Tudo sob a mesma trava única (`stateLock`) da v1.1.
 
-## Correção da v1.1 (crash)
+### Correção da v1.1 (crash)
 
 Causa: as listas de projéteis, minas, eventos, partículas e textos flutuantes eram
 mutadas pela thread do loop do jogo enquanto a thread de UI iterava as mesmas listas
@@ -197,62 +291,6 @@ Também: `String.repeat` (só Android 13+) trocado por helper compatível, guard
 NaN/dt/índice de cor, campeão com 0 vitórias (todos os rounds empatados) corrigido,
 áudio defensivo após release, e acentuação em todos os textos (FÚRIA É O CAMPEÃO!,
 vitória(s), LANÇADOR, MÍSSIL, VOCÊ, VERSÃO etc.), com compilação UTF-8 conferida no dex.
-- Build manual sem Gradle: `./build-manual.sh` (aapt2 + javac + d8 + zipalign + apksigner;
-  SDK em `~/android-sdk`, JDK 17 em `/tmp/jdk17` — rebaixar Temurin 17 se sumir).
-- Java framework puro, sem AndroidX. Não testado em aparelho real nem em LAN com 2 celulares.
-
-## Como jogar
-
-1. **Menu**: na primeira abertura o jogo pede seu nickname (já sugerindo o nome
-   do dono do aparelho quando encontra); depois, edite tocando em
-   "Nickname: X ✎ EDITAR". Escolha CRIAR PARTIDA (host), PROCURAR PARTIDAS
-   NA REDE (cliente) ou TREINO CONTRA ROBÔS IA (solo, para testar sozinho).
-2. **LAN**: todos na mesma rede Wi-Fi e com a **mesma versão** do jogo. O cliente toca em
-   PROCURAR e a lista mostra as salas encontradas (nome do host, jogadores, versão).
-   Versão diferente é recusada com mensagem nos dois lados. Máximo de 4 jogadores.
-3. **Lobby**: cada um escolhe 1 dos 4 robôs (modelos podem repetir — a cor do jogador
-   diferencia: vermelho, azul, verde, amarelo), cliente toca em PRONTO, host toca
-   INICIAR PARTIDA e abre a **preparação de 15 s**: todo mundo confirma o robô e
-   toca ACEITAR E ENTRAR (todos aceitando começa na hora; quem não aceitar entra
-   forçado com o robô selecionado). O host pode cancelar a preparação.
-4. **Partida**: melhor de 3 rounds (mínimo 3). Após o 3º round, líder único com 2+
-   vitórias é campeão; se empatar, rounds extras até desempatar. Vence o round o último
-   sobrevivente; se todos explodirem juntos, é empate e ninguém pontua.
-5. **Controles**: joystick virtual à esquerda (arraste para dirigir); dois botões de
-   poder à direita, com recarga (cooldown) visível. Bater nos outros tira vida conforme
-   a velocidade/massa — explodiu, está fora do round.
-
-## Robôs e poderes (2 por robô, com cooldown)
-
-| Robô | Vida | Poder 1 | Poder 2 |
-|---|---|---|---|
-| TRITURADOR | 125 | Serra frontal (dano contínuo à frente, 2,6 s) | Turbo (arrancada) |
-| MARTELO | 150 | Martelo giratório (dano + empurrão em volta) | Onda de choque (empurra todos perto) |
-| LANÇADOR | 105 | Míssil teleguiado | Mina terrestre (até 3, explode ao encostar) |
-| TESLA | 110 | Arco elétrico em cadeia (até 3 robôs) | Pulso EMP (atordoa perto + escudo) |
-
-## Arquitetura
-
-- `Game.java` — simulação autoritativa (física simples, colisões com dano, poderes,
-  projéteis, minas, IA dos robôs de treino, regras de placar/campeão).
-- `Net.java` — rede local por UDP: descoberta por broadcast (porta 47777), jogo na
-  porta 47778. Host autoritativo: clientes enviam inputs, host simula e transmite o
-  estado a 25 Hz; cliente interpola as posições. Handshake confere a versão.
-  Timeout de 7 s trata desconexão sem travar a partida dos outros.
-- `MainActivity.java` — telas (menu, scan, lobby, treino, arena), renderização Canvas,
-  HUD, joystick/botões touch, partículas, tremida de tela.
-- `Audio.java` — música em loop (MediaPlayer) + SFX (SoundPool), botão de mudo.
-- `Score.java` — tabela de pontuação do multiplayer (identidade por UUID de
-  instalação, merge maior-vence, anti-duplicação por ID de partida).
-- `Nickname.java` — escolha do nickname (v1.4): flag de primeira escolha,
-  validação do campo e extração do nome do dono do nome do
-  dispositivo/Bluetooth, sem permissão invasiva.
-- Assets gerados por script em `tools/`: `gerar_sprites.py` (16 sprites de robôs
-  4 tipos × 4 cores, piso da arena, fundo do menu, ícone — PIL) e `gerar_audio.py`
-  (música agressiva em loop + 14 SFX sintetizados em WAV).
-- Nome do piloto, último robô, mudo, ID do celular e tabela de pontuação ficam
-  salvos (SharedPreferences).
-
 ## Testes feitos
 
 - Compilação limpa e assinatura verificada; manifest/permissões conferidos
@@ -302,24 +340,7 @@ vitória(s), LANÇADOR, MÍSSIL, VOCÊ, VERSÃO etc.), com compilação UTF-8 co
   vê quem já aceitou, `SET` velho fora de ordem ignorado, cancelamento chega
   ao cliente, pontuação não duplica, regressão de 60 partidas IA × IA com
   campeão. Strings novas conferidas no dex (ACEITAR E ENTRAR, PREPARAÇÃO).
-- **Não** testado em aparelho real nem em LAN real com 2+ celulares — layout, toque,
-  desempenho e a descoberta na Wi-Fi só se confirmam no teste do Bruno.
-  (O teste real da v1.4 confirmou descoberta/lobby na Wi-Fi do Bruno e
-  revelou o bug de início corrigido na v1.5.)
-
-## Revisão local após a v1.6
-
-- O host ignora movimento e poderes de partidas anteriores. Ao liberar uma vaga, descarta a sequência de escolha de robô do antigo jogador. A verificação de desconexão por inatividade usa a mesma trava da simulação.
-- Mesmo nos rounds extras, o campeão precisa de pelo menos duas vitórias e liderança isolada.
-- Os scripts de build conferem as ferramentas antes de limpar a pasta de trabalho e verificam a assinatura antes de substituir os APKs.
-
-### Testes sem Android SDK
-
-Com JDK 17 ou superior, execute na raiz do projeto em Bash ou PowerShell:
-
-```
-javac --release 11 -encoding UTF-8 -d build/tests -sourcepath app/src/main/java tools/Regression.java
-java -cp build/tests com.bruno.smash.Regression
-```
-
-O teste usa UDP em 127.0.0.1 para a entrada na sala. A descoberta por Wi-Fi, a interface e a partida entre aparelhos ainda precisam de validação em celulares.
+- **Testes em celulares** — na v1.4, a descoberta e o lobby funcionaram,
+  mas o convidado ficou preso no lobby ao iniciar a partida. Na v1.5, dois
+  jogadores concluíram uma partida LAN por 2 a 1 e o campeão recebeu o ponto.
+  A preparação de 15 s da v1.6 ainda precisa de validação em aparelhos reais.
