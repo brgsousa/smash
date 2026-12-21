@@ -1,10 +1,12 @@
 package com.bruno.smash;
 
-class Audio {
     /*-[
     #import <AVFoundation/AVFoundation.h>
     static NSMutableDictionary *sounds;
     ]-*/
+
+class Audio {
+
     boolean muted;
     private float volume=.42f;
     private final String[] soundsByCode={"click","batida","explosao","serra","turbo","martelo",

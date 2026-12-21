@@ -15,7 +15,7 @@ mkdir -p "$app" "$out/src"
 "$dist/j2objc" -encoding UTF-8 -use-arc -d "$out/src" "${sources[@]}"
 sdk=$(xcrun --sdk iphoneos --show-sdk-path)
 xcrun --sdk iphoneos clang -isysroot "$sdk" -arch arm64 -miphoneos-version-min=16.0 \
-    -fobjc-arc -I"$out/src" -I"$dist/include" -L"$dist/lib/iphone" -L"$dist/lib" ios/main.m \
+    -fobjc-arc -include UIKit/UIKit.h -include AVFoundation/AVFoundation.h -I"$out/src" -I"$dist/include" -L"$dist/lib/iphone" -L"$dist/lib" ios/main.m \
     "$out"/src/{android/graphics,android/view,com/bruno/smash}/*.m \
     -ljre_emul -liconv -lz -lc++ -framework Security -framework Foundation \
     -framework UIKit -framework CoreGraphics -framework QuartzCore -framework AVFoundation \

@@ -5,13 +5,15 @@ import android.graphics.Canvas;
 import android.view.MotionEvent;
 import java.io.File;
 
-abstract class Platform {
     /*-[
     #import <UIKit/UIKit.h>
     #import "java/lang/Runnable.h"
     extern void SmashPrompt(BOOL address, BOOL first, NSString *initial);
     extern void SmashMessage(NSString *message);
     ]-*/
+
+abstract class Platform {
+
     static final boolean DESKTOP=false;
     final Settings prefs=new Settings();
     final Ui ui=new Ui();

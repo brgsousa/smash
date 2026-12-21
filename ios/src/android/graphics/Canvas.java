@@ -1,7 +1,6 @@
 package android.graphics;
 
 /** Adaptador para Core Graphics. Coordenadas em pontos lógicos do jogo. */
-public class Canvas {
     /*-[
     #import <UIKit/UIKit.h>
     static UIColor *smashRGBA(jint c) {
@@ -9,6 +8,9 @@ public class Canvas {
             blue:(c&255)/255.0 alpha:((c>>24)&255)/255.0];
     }
     ]-*/
+
+public class Canvas {
+
     private int depth=1;
     public void save(){depth++;push();}
     public void restore(){if(depth>1){depth--;pop();}}
