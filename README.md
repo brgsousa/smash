@@ -387,3 +387,8 @@ vitória(s), LANÇADOR, MÍSSIL, VOCÊ, VERSÃO etc.), com compilação UTF-8 co
   mas o convidado ficou preso no lobby ao iniciar a partida. Na v1.5, dois
   jogadores concluíram uma partida LAN por 2 a 1 e o campeão recebeu o ponto.
   A preparação de 15 s da v1.6 ainda precisa de validação em aparelhos reais.
+
+## iPhone
+
+O [guia do protótipo iOS](ios/README.md) descreve a verificação local,
+a compilação manual no GitHub Actions e a conexão por IP.

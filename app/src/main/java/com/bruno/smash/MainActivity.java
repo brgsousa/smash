@@ -215,7 +215,25 @@ public class MainActivity extends Platform implements Net.Listener {
         setStatus("Sala criada! IP: " + Net.localIp() + " — aguardando jogadores na mesma Wi-Fi.");
     }
 
+    // Entrada direta para plataformas sem permissão de broadcast.
+    void openAddress(String ip) {
+        synchronized (stateLock) {
+            if (!ip.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")) {
+                toast("Informe o endereço IPv4 exibido pelo anfitrião.");
+                return;
+            }
+            for (String part : ip.split("\\."))
+                if (Integer.parseInt(part) > 255) { toast("Endereço IPv4 inválido."); return; }
+            Net.Room room = new Net.Room();
+            room.ip = room.hostName = ip;
+            room.version = Game.VERSION; // O host valida a versão real no JOIN.
+            screen = Screen.SCAN;
+            joinRoom(room);
+        }
+    }
+
     private void openScan() {
+        if (requestAddress()) return;
         resetGame();
         rooms.clear();
         screen = Screen.SCAN;
@@ -1857,7 +1875,7 @@ public class MainActivity extends Platform implements Net.Listener {
                 case "procurar": openScan(); break;
                 case "treino": screen = Screen.TRAIN_SETUP; break;
                 case "pontuacao": screen = Screen.SCORE; break;
-                case "rescan": rooms.clear(); net.scanRooms(); setStatus("Procurando salas na rede local..."); break;
+                case "rescan": if (requestAddress()) break; rooms.clear(); net.scanRooms(); setStatus("Procurando salas na rede local..."); break;
                 case "voltar": case "sairjogo": leaveToMenu(); break;
                 case "mudo":
                     audio.setMuted(!audio.muted);

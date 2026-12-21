@@ -1,0 +1,41 @@
+name: iOS
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: ios-device
+jobs:
+  iphone:
+    if: github.event.repository.private && github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      ENV_J2OBJC_ARCHS: iphone64
+      J2OBJC_REV: 1671e9afb72a16126d448f468db3e582358fba47
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+      - id: runtime
+        uses: actions/cache@v4
+        with:
+          path: build/j2objc/dist
+          key: j2objc-${{ env.J2OBJC_REV }}-${{ runner.arch }}-arm64-v1
+      - if: steps.runtime.outputs.cache-hit != 'true'
+        name: Compilar J2ObjC para iPhone
+        run: |
+          mkdir -p build/j2objc
+          curl -fsSL "https://codeload.github.com/google/j2objc/tar.gz/$J2OBJC_REV" | tar xz -C build/j2objc --strip-components=1
+          cd build/j2objc
+          make -j4 translator_dist
+          make -j4 -C jre_emul lib
+      - run: bash ios/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SMASH-iPhone
+          path: build/ios/*.ipa
+          if-no-files-found: error
+          retention-days: 3

@@ -1,0 +1,81 @@
+package android.graphics;
+
+/** Adaptador para Core Graphics. Coordenadas em pontos lógicos do jogo. */
+public class Canvas {
+    /*-[
+    #import <UIKit/UIKit.h>
+    static UIColor *smashRGBA(jint c) {
+        return [UIColor colorWithRed:((c>>16)&255)/255.0 green:((c>>8)&255)/255.0
+            blue:(c&255)/255.0 alpha:((c>>24)&255)/255.0];
+    }
+    ]-*/
+    private int depth=1;
+    public void save(){depth++;push();}
+    public void restore(){if(depth>1){depth--;pop();}}
+    public void restoreToCount(int n){while(depth>n)restore();}
+    private native void push() /*-[ CGContextSaveGState(UIGraphicsGetCurrentContext()); ]-*/;
+    private native void pop() /*-[ CGContextRestoreGState(UIGraphicsGetCurrentContext()); ]-*/;
+    public native void translate(float x,float y) /*-[ CGContextTranslateCTM(UIGraphicsGetCurrentContext(),x,y); ]-*/;
+    public native void scale(float x,float y) /*-[ CGContextScaleCTM(UIGraphicsGetCurrentContext(),x,y); ]-*/;
+    public native void rotate(float degrees) /*-[ CGContextRotateCTM(UIGraphicsGetCurrentContext(),degrees*M_PI/180); ]-*/;
+    public void rotate(float deg,float x,float y){translate(x,y);rotate(deg);translate(-x,-y);}
+    public native void drawColor(int argb) /*-[
+        [smashRGBA(argb) setFill]; UIRectFill(CGContextGetClipBoundingBox(UIGraphicsGetCurrentContext()));
+    ]-*/;
+    static native float measure(String text,float size) /*-[
+        return [text sizeWithAttributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:size]}].width;
+    ]-*/;
+    public void drawText(String text,float x,float y,Paint p){
+        if(p.align!=Paint.Align.LEFT)x-=measure(text,p.size)*(p.align==Paint.Align.CENTER?.5f:1f);
+        label(text,x,y,p.size,p.gradient==null?p.color:p.gradient.start);
+    }
+    private native void label(String text,float x,float y,float size,int argb) /*-[
+        UIFont *font=[UIFont boldSystemFontOfSize:size];
+        [text drawAtPoint:CGPointMake(x,y-font.ascender) withAttributes:@{
+            NSFontAttributeName:font, NSForegroundColorAttributeName:smashRGBA(argb)}];
+    ]-*/;
+    public void drawBitmap(Bitmap bmp,Object src,RectF r,Paint p){
+        image(bmp.name,r.x,r.y,r.r-r.x,r.b-r.y,(p.color>>>24)/255f,p.filter!=null);
+    }
+    private native void image(String asset,float x,float y,float w,float h,float alpha,boolean wreck) /*-[
+        UIImage *img=[UIImage imageNamed:asset];
+        CGRect box=CGRectMake(x,y,w,h);
+        [img drawInRect:box blendMode:kCGBlendModeNormal alpha:alpha];
+        if(wreck) [[img imageWithTintColor:UIColor.blackColor] drawInRect:box blendMode:kCGBlendModeNormal alpha:alpha*.58];
+    ]-*/;
+    public void drawRect(float x,float y,float r,float b,Paint p){drawRoundRect(x,y,r,b,0,0,p);}
+    public void drawRoundRect(RectF r,float rx,float ry,Paint p){drawRoundRect(r.x,r.y,r.r,r.b,rx,ry,p);}
+    public void drawRoundRect(float x,float y,float r,float b,float rx,float ry,Paint p){
+        box(x,y,r-x,b-y,rx,p.gradient==null?p.color:p.gradient.start,p.style==Paint.Style.FILL?0:p.width);
+    }
+    public void drawOval(RectF r,Paint p){drawRoundRect(r,-1,-1,p);}
+    public void drawCircle(float x,float y,float radius,Paint p){
+        drawRoundRect(x-radius,y-radius,x+radius,y+radius,-1,-1,p);
+    }
+    private native void box(float x,float y,float w,float h,float radius,int argb,float stroke) /*-[
+        CGRect rect=CGRectMake(x,y,w,h);
+        UIBezierPath *path=radius<0?[UIBezierPath bezierPathWithOvalInRect:rect]:
+            [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:radius];
+        [smashRGBA(argb) set];
+        if(stroke>0){path.lineWidth=stroke;[path stroke];}else [path fill];
+    ]-*/;
+    public void drawArc(RectF r,float start,float sweep,boolean center,Paint p){
+        drawArc(r.x,r.y,r.r,r.b,start,sweep,center,p);
+    }
+    public void drawArc(float x,float y,float a,float b,float start,float sweep,boolean center,Paint p){
+        arc((x+a)/2,(y+b)/2,(a-x)/2,start,sweep,p.color,p.width);
+    }
+    private native void arc(float x,float y,float radius,float start,float sweep,int argb,float width) /*-[
+        UIBezierPath *path=[UIBezierPath bezierPathWithArcCenter:CGPointMake(x,y) radius:radius
+            startAngle:start*M_PI/180 endAngle:(start+sweep)*M_PI/180 clockwise:sweep>=0];
+        [smashRGBA(argb) setStroke];path.lineWidth=width;[path stroke];
+    ]-*/;
+    public void drawLine(float x,float y,float a,float b,Paint p){lines(x,y,a,b,0,0,p.color,p.width);}
+    public void drawPath(Path v,Paint p){lines(v.x,v.y,v.a,v.b,v.c,v.d,p.color,0);}
+    private native void lines(float x,float y,float a,float b,float c,float d,int argb,float width) /*-[
+        CGContextRef ctx=UIGraphicsGetCurrentContext();
+        [smashRGBA(argb) set];CGContextBeginPath(ctx);CGContextMoveToPoint(ctx,x,y);CGContextAddLineToPoint(ctx,a,b);
+        if(width>0){CGContextSetLineWidth(ctx,width);CGContextStrokePath(ctx);}
+        else{CGContextAddLineToPoint(ctx,c,d);CGContextFillPath(ctx);}
+    ]-*/;
+}

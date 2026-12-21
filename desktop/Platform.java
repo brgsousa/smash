@@ -19,6 +19,7 @@ abstract class Platform {
     final Settings prefs = new Settings();
     private JFrame frame;
     Surface surface;
+    boolean requestAddress() { return false; }
     abstract void initialize();
     abstract void resumeGame();
     abstract void pauseGame();

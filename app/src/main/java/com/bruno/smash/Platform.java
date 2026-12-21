@@ -26,6 +26,7 @@ abstract class Platform extends Activity {
     static final boolean DESKTOP = false;
     SharedPreferences prefs;
     final Handler ui = new Handler(Looper.getMainLooper());
+    boolean requestAddress() { return false; }
     abstract void initialize();
     abstract void resumeGame();
     abstract void pauseGame();
