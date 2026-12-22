@@ -435,6 +435,7 @@ public class MainActivity extends Platform implements Net.Listener {
         loopRunning = true;
         loopThread = new Thread(() -> {
             long last = System.nanoTime();
+            long nextFrame = last;
             float netAcc = 0f;
             float scoreAcc = 0f;
             float lobbyAcc = 0f;
@@ -550,7 +551,18 @@ public class MainActivity extends Platform implements Net.Listener {
                     last = System.nanoTime();
                     try { Thread.sleep(50); } catch (InterruptedException ignored) {}
                 }
-                try { Thread.sleep(16); } catch (InterruptedException ignored) {}
+                try {
+                    if (DESKTOP) {
+                        // Desconte o tempo da simulação e da espera por stateLock.
+                        // Se atrasar, retome daqui sem acumular quadros pendentes.
+                        nextFrame += 1_000_000_000L / 60;
+                        long now = System.nanoTime();
+                        long remaining = nextFrame - now;
+                        if (remaining > 0)
+                            Thread.sleep(remaining / 1_000_000, (int)(remaining % 1_000_000));
+                        else nextFrame = now;
+                    } else Thread.sleep(16);
+                } catch (InterruptedException ignored) {}
             }
         }, "smash-loop");
         loopThread.setDaemon(true);
@@ -613,6 +625,8 @@ public class MainActivity extends Platform implements Net.Listener {
         private float joyBaseX, joyBaseY, joyKnobX, joyKnobY;
         private RectF p1Rect = new RectF(), p2Rect = new RectF();
         private float shake = 0f, timeSec = 0f;
+        private String displayedIp;
+        private long ipUpdatedAt;
         private final Random rnd = new Random();
 
         private class Particle {
@@ -978,6 +992,17 @@ public class MainActivity extends Platform implements Net.Listener {
             if (enabled) { btnRects.add(r); btnIds.add(id); }
         }
 
+        private String displayedIp() {
+            if (!DESKTOP) return Net.localIp();
+            // No PC, evite enumerar as interfaces de rede a cada quadro.
+            long now = System.nanoTime();
+            if (displayedIp == null || now - ipUpdatedAt >= 1_000_000_000L) {
+                displayedIp = Net.localIp();
+                ipUpdatedAt = now;
+            }
+            return displayedIp;
+        }
+
         private void drawMenu(Canvas c, int w, int h) {
             bgImage(c, menuBmp, w, h);
             title(c, w, h, h * 0.24f);
@@ -991,7 +1016,7 @@ public class MainActivity extends Platform implements Net.Listener {
             textPaint.setTextAlign(Paint.Align.RIGHT);
             textPaint.setTextSize(h * 0.032f);
             textPaint.setColor(0xFFB9C4D6);
-            c.drawText("v" + Game.VERSION + "  •  IP: " + Net.localIp() + "  •  todos na mesma Wi-Fi e mesma versão",
+            c.drawText("v" + Game.VERSION + "  •  IP: " + displayedIp() + "  •  todos na mesma Wi-Fi e mesma versão",
                 w * 0.985f, h * 0.955f, textPaint);
             // robos decorativos
             for (int t = 0; t < 4; t++) {
@@ -1183,7 +1208,7 @@ public class MainActivity extends Platform implements Net.Listener {
                 drawCenteredFit(c, "Escolha seu robô. Os robôs IA usam os outros modelos.",
                     w / 2f, h * 0.155f, w * 0.96f, h * 0.032f, h * 0.022f);
             } else if (net.isHost) {
-                drawCenteredFit(c, "IP desta sala: " + Net.localIp() + "  •  Peça para os outros tocarem em PROCURAR PARTIDAS (mesma Wi-Fi, v"
+                drawCenteredFit(c, "IP desta sala: " + displayedIp() + "  •  Peça para os outros tocarem em PROCURAR PARTIDAS (mesma Wi-Fi, v"
                     + Game.VERSION + ")", w / 2f, h * 0.155f, w * 0.96f, h * 0.032f, h * 0.022f);
             } else {
                 drawCenteredFit(c, "Escolha seu robô e toque em PRONTO. O host começa a partida.",
@@ -1280,7 +1305,7 @@ public class MainActivity extends Platform implements Net.Listener {
                 textPaint.setColor(0xFF9FB0C6);
                 drawCenteredFit(c, prep
                         ? "Quem não aceitar em 15 s entra com o robô selecionado • trocar de robô desmarca o pronto"
-                        : "Melhor de 3 rounds (desempate com rounds extras) • último sobrevivente vence • até 4 jogadores",
+                        : "Melhor de 3 • quem vencer 2 rounds é campeão • último sobrevivente vence o round",
                     w * 0.59f, h * 0.955f, w * 0.76f, h * 0.028f, h * 0.020f);
             }
         }

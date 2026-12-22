@@ -2,6 +2,7 @@ package android.graphics;
 
 import java.awt.*;
 import java.awt.geom.*;
+import java.awt.image.BufferedImage;
 import java.util.ArrayDeque;
 
 /** Subconjunto de Canvas usado pelo jogo. Ângulos positivos giram no sentido horário. */
@@ -34,7 +35,8 @@ public class Canvas {
     }
     public void drawColor(int color) {
         g.setColor(new java.awt.Color(color,true));
-        g.fill(g.getClip());
+        Rectangle clip = g.getClipBounds();
+        g.fillRect(clip.x,clip.y,clip.width,clip.height);
     }
     public void drawText(String text,float x,float y,Paint p) {
         color(p);
@@ -44,12 +46,35 @@ public class Canvas {
     }
     public void drawBitmap(Bitmap b,Object src,RectF r,Paint p) {
         var img = b.pixels(p.filter);
+        int alpha = p.color >>> 24;
+        if (alpha == 0) return;
+        if (alpha == 255) {
+            drawImage(b,img,r);
+            return;
+        }
         var old = g.getComposite();
-        g.setComposite(AlphaComposite.SrcOver.derive((p.color >>> 24)/255f));
+        g.setComposite(AlphaComposite.SrcOver.derive(alpha/255f));
+        try { drawImage(b,img,r); } finally { g.setComposite(old); }
+    }
+    private void drawImage(Bitmap b,BufferedImage img,RectF r) {
+        if (img.getTransparency() == Transparency.OPAQUE) {
+            // A trepidação só desloca a cópia em pixels físicos. Não refaz o piso.
+            var t = g.getTransform();
+            if (t.getShearX() == 0 && t.getShearY() == 0 && t.getScaleX() > 0 && t.getScaleY() > 0) {
+                int w = (int)Math.round(r.width*t.getScaleX());
+                int h = (int)Math.round(r.height*t.getScaleY());
+                if (w <= 0 || h <= 0) return;
+                int x = (int)Math.round(t.getTranslateX()+r.x*t.getScaleX());
+                int y = (int)Math.round(t.getTranslateY()+r.y*t.getScaleY());
+                var bg = b.background(w,h);
+                g.setTransform(new AffineTransform());
+                try { g.drawImage(bg,x,y,null); } finally { g.setTransform(t); }
+                return;
+            }
+        }
         var tx = AffineTransform.getTranslateInstance(r.x,r.y);
         tx.scale(r.width/img.getWidth(),r.height/img.getHeight());
         g.drawImage(img,tx,null);
-        g.setComposite(old);
     }
     public void drawCircle(float x,float y,float r,Paint p) {
         shape(new Ellipse2D.Float(x-r,y-r,2*r,2*r),p);

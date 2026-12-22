@@ -6,8 +6,8 @@ import java.util.Random;
 
 /** Simulação autoritativa do S.M.A.S.H. (roda no host; no treino, no próprio aparelho). */
 public class Game {
-    public static final String VERSION = "1.7";
-    public static final int VERSION_CODE = 8;
+    public static final String VERSION = "1.8";
+    public static final int VERSION_CODE = 9;
     public static final float ARENA_W = 1600f, ARENA_H = 1000f, WALL = 52f;
     public static final int MAX_PLAYERS = 4;
 
@@ -150,10 +150,10 @@ public class Game {
 
     public static int clampType(int t) { return Math.max(0, Math.min(3, t)); }
 
-    /** Regra da partida: minimo 3 rounds; campeao = lider unico com 2+ vitorias apos o 3o
-     *  round; se empatar, rounds extras ate surgir um lider unico. Retorna slot ou -1. */
+    /** O líder isolado com duas vitórias já é campeão, inclusive por 2 a 0.
+     *  Retorna o slot do campeão ou -1 se é preciso jogar outro round. */
     public static int championOf(int[] wins, int roundsPlayed) {
-        if (roundsPlayed < 3) return -1;
+        if (roundsPlayed < 2) return -1;
         int best = -1, bestWins = -1; boolean tie = false;
         for (int i = 0; i < wins.length; i++) {
             if (wins[i] > bestWins) { bestWins = wins[i]; best = i; tie = false; }

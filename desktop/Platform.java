@@ -5,6 +5,8 @@ import android.graphics.Canvas;
 import android.view.MotionEvent;
 import java.awt.*;
 import java.awt.event.*;
+import java.awt.geom.AffineTransform;
+import java.awt.image.BufferedImage;
 import java.io.*;
 import java.nio.file.*;
 import java.util.HashSet;
@@ -85,8 +87,10 @@ abstract class Platform {
     static class Surface extends JPanel {
         private final HashSet<Integer> held = new HashSet<>();
         private final Platform app;
+        private BufferedImage buffer;
         Surface(Platform app) {
             this.app = app;
+            setDoubleBuffered(false);
             setFocusable(true);
             addFocusListener(new FocusAdapter() {
                 @Override public void focusLost(FocusEvent e) { held.clear(); send(false,false); }
@@ -125,9 +129,28 @@ abstract class Platform {
         protected void onDraw(Canvas c) {}
         void postInvalidate() { repaint(); }
         @Override protected void paintComponent(Graphics g) {
-            super.paintComponent(g);
-            Graphics2D copy = (Graphics2D)g.create();
-            try { onDraw(new Canvas(copy)); } finally { copy.dispose(); }
+            var screen = (Graphics2D)g;
+            var t = screen.getTransform();
+            int x = (int)Math.round(t.getTranslateX()), y = (int)Math.round(t.getTranslateY());
+            int w = (int)Math.round(t.getTranslateX()+getWidth()*t.getScaleX()) - x;
+            int h = (int)Math.round(t.getTranslateY()+getHeight()*t.getScaleY()) - y;
+            if (w <= 0 || h <= 0) return;
+            // Misturar formas suavizadas e sprites diretamente na superfície
+            // acelerada pode exigir leituras da GPU. Envie só o quadro pronto.
+            if (buffer == null || buffer.getWidth() != w || buffer.getHeight() != h) {
+                buffer = new BufferedImage(w,h,BufferedImage.TYPE_INT_RGB);
+                buffer.setAccelerationPriority(0);
+            }
+            var frame = buffer.createGraphics();
+            try {
+                frame.scale((double)w/getWidth(),(double)h/getHeight());
+                frame.setClip(0,0,getWidth(),getHeight());
+                onDraw(new Canvas(frame));
+            } finally { frame.dispose(); }
+            // O buffer já está na resolução física, inclusive em DPI fracionário.
+            screen.setTransform(new AffineTransform());
+            try { screen.drawImage(buffer,x,y,null); }
+            finally { screen.setTransform(t); }
         }
     }
 

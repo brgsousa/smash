@@ -64,7 +64,14 @@ public class LanRegression extends Regression {
             synchronized (lock) { guest.sendInput(1,0,true,false); }
             await(() -> host.allClientsEntered() && a.robots[1].jx==1 && a.robots[1].wantP1,"controle");
             synchronized (lock) {
-                sb.awardChampion("teste","b","Convidado",System.currentTimeMillis());
+                finishRound(a, 1);
+                finishRound(a, 1);
+                host.broadcastState();
+            }
+            await(() -> b.phase == Game.PH_MATCH_END && b.round == 2 && b.champion == 1
+                    && b.players[1].wins == 2 && b.players[0].wins == 0, "cliente recebe o 2 a 0");
+            synchronized (lock) {
+                sb.awardChampion(b.matchId,"b","Convidado",System.currentTimeMillis());
                 guest.sendScoreTable();
             }
             await(() -> sa.winsOf("b")==1,"pontuação");

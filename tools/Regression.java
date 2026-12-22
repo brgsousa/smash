@@ -69,6 +69,38 @@ public class Regression implements Net.Listener {
         check(host.allClientsEntered() && g.robots[1].jx == 1, "entrada e movimento");
     }
 
+    static void finishRound(Game g, int winner) {
+        check(g.phase == Game.PH_COUNTDOWN, "contagem do round " + g.round);
+        g.phaseTimer = 0;
+        g.update(.02f);
+        for (Game.Robot r : g.robots) if (r != null) r.alive = r.slot == winner;
+        g.update(.02f);
+        check(g.phase == Game.PH_ROUND_END && g.roundWinner == winner, "resultado do round " + g.round);
+        g.phaseTimer = 0;
+        g.update(.02f);
+    }
+
+    private static void testMatch() {
+        Game g = new Game();
+        for (int i = 0; i < Game.MAX_PLAYERS; i++) g.addPlayer("Piloto " + i, i, false);
+        g.startMatch();
+        finishRound(g, 3);
+        check(g.round == 2 && g.champion == -1, "uma vitória não decide a partida");
+        finishRound(g, 3);
+        check(g.phase == Game.PH_MATCH_END && g.round == 2 && g.champion == 3, "vitória em dois rounds");
+
+        g.startMatch();
+        finishRound(g, 0);
+        finishRound(g, 1);
+        check(g.round == 3 && g.champion == -1, "1 a 1 exige terceiro round");
+        finishRound(g, 2);
+        check(g.round == 4 && g.champion == -1, "três vencedores exigem desempate");
+        finishRound(g, -1);
+        check(g.round == 5 && g.champion == -1, "empate sem sobreviventes");
+        finishRound(g, 1);
+        check(g.phase == Game.PH_MATCH_END && g.champion == 1, "campeão no desempate");
+    }
+
     private static void testArena() {
         Game g = new Game();
         g.addPlayer("A", 3, false);
@@ -133,7 +165,8 @@ public class Regression implements Net.Listener {
     }
 
     public static void main(String[] args) throws Exception {
-        check(Game.championOf(new int[]{2,0}, 2) == -1, "mínimo de rounds");
+        check(Game.championOf(new int[]{2,0}, 2) == 0, "2 a 0");
+        check(Game.championOf(new int[]{1,2}, 3) == 1, "2 a 1");
         check(Game.championOf(new int[]{1,0}, 4) == -1, "mínimo de vitórias");
         check(Game.championOf(new int[]{2,2}, 4) == -1, "empate");
         check(Game.championOf(new int[]{2,3}, 5) == 1, "desempate");
@@ -145,6 +178,7 @@ public class Regression implements Net.Listener {
         check(!saved.awardChampion("m", "a", "A", 3) && saved.get("a").wins == 1, "duplicação");
         Regression tests = new Regression();
         synchronized (tests) { tests.testHost(); }
+        testMatch();
         testArena();
         tests.testUdp();
         System.out.println("OK - regras, pontuação, preparação, rede e UDP local");

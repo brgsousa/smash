@@ -3,7 +3,7 @@
 Jogo para Android e Windows x64 de combate de robôs em arena, visão de cima estilo GTA 2,
 multiplayer na LAN (Wi-Fi local), até 4 jogadores. Java puro, sem AndroidX,
 sem bibliotecas externas. Pacote `com.bruno.smash`, minSdk 24, targetSdk 34,
-landscape tela cheia. Versão atual: **1.6** (versionCode 7).
+landscape tela cheia. Versão atual: **1.8** (versionCode 9).
 
 ## Estrutura
 - Android e PC compilam os mesmos Game, Net, Score, Nickname e MainActivity.
@@ -25,8 +25,9 @@ landscape tela cheia. Versão atual: **1.6** (versionCode 7).
 
 ## Regras que não podem quebrar
 - **Textos de interface em português sempre com acentuação correta.**
-- Partida melhor de 3: mínimo 3 rounds; depois, líder único com 2+ vitórias
-  é campeão; empate gera rounds extras. Round = último sobrevivente.
+- Na melhor de 3, o líder isolado com 2+ vitórias é campeão. Se o mesmo
+  jogador vencer os dois primeiros rounds, a partida termina por 2 a 0.
+  Sem campeão, jogue outro round. O último sobrevivente vence o round.
 - Multiplayer exige **mesma versão** em todos os celulares (handshake recusa
   versão diferente). Ao lançar versão nova, suba `versionCode`/`versionName`
   em `app/build.gradle`, `Game.java` e `build-manual.sh`.
@@ -45,7 +46,7 @@ landscape tela cheia. Versão atual: **1.6** (versionCode 7).
 - No Linux, `./build-windows.sh` gera o ZIP portátil para Windows com JRE.
   A opção `--jar` permite testar o desktop só com JDK 17+. Veja README.md.
 - VS Code: `Ctrl+Shift+B` executa `bash ./build-manual.sh` no Linux e gera
-  `smash-v1.6.apk` assinado com a chave de depuração. Requer JDK 17+, `zip`
+  `smash-v1.8.apk` assinado com a chave de depuração. Requer JDK 17+, `zip`
   e Android SDK (Build Tools 34.0.0 e plataforma Android 34).
 - Alternativa: projeto Gradle padrão (`app/build.gradle`, AGP 8.5.2) —
   abre no Android Studio e na extensão Gradle do VS Code.

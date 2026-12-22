@@ -31,6 +31,22 @@ public class DesktopRegression {
             ImageIO.write(img,"png",new File(dir,name+".png"));
         }
     }
+    static void checkDisplayScale() throws Exception {
+        int w = panel.getWidth(), h = panel.getHeight();
+        for (double scale : new double[]{1.25, 1.5, 1}) {
+            int right = 12 + (int)(w*scale), bottom = 8 + (int)(h*scale);
+            var img = new BufferedImage(right+1,bottom+1,BufferedImage.TYPE_INT_ARGB);
+            var g = img.createGraphics();
+            try {
+                g.translate(12,8);
+                g.scale(scale,scale);
+                panel.paint(g);
+            } finally { g.dispose(); }
+            check(img.getRGB(11,8)==0 && img.getRGB(right,bottom-1)==0,"limites da janela");
+            check(img.getRGB(12,8)!=0 && img.getRGB(right-1,bottom-1)!=0,"cobertura em escala "+scale);
+            check(!(boolean)get("erroRegistradoNestaSessao"),"desenho em escala "+scale);
+        }
+    }
     static void click(double x,double y,int button) {
         var event = new MouseEvent(panel,MouseEvent.MOUSE_PRESSED,0,0,
             (int)(panel.getWidth()*x),(int)(panel.getHeight()*y),1,false,button);
@@ -48,6 +64,7 @@ public class DesktopRegression {
         panel.setSize(960,540);
         synchronized (get("stateLock")) {
             render("menu");
+            checkDisplayScale();
             click(.5,.845,1);
             check(get("screen").toString().equals("SCORE"),"pontuação");
             render(null);
@@ -112,6 +129,13 @@ public class DesktopRegression {
             render("tesla");
             pad.timer = -2.3f;
             render("chama");
+            Game.Robot target = game.robots[1];
+            target.alive = false;
+            game.events.add(new Game.Event(Game.EV_EXPLOSION,target.rx,target.ry,0,target.slot));
+            consume.invoke(panel,true);
+            checkDisplayScale();
+            update.invoke(panel,3.5f);
+            render("destroco");
             click(.5,.5,1);
             key(KeyEvent.VK_K);
             check((boolean)get("pressP1") && (boolean)get("pressP2"),"K e mouse esquerdo");

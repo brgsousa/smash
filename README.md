@@ -4,11 +4,11 @@ Combate de robôs com visão de cima para Android 7.0 ou superior e Windows 10/1
 Treine contra a IA ou jogue com 2 a 4 pessoas na mesma rede local. Todos os dispositivos
 precisam usar a **mesma versão** do jogo.
 
-**Versão 1.7** · `versionCode 8` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+**Versão 1.8** · `versionCode 9` · `com.bruno.smash` · minSdk 24 · targetSdk 34
 
 ## Jogar no Windows
 
-Extraia **smash-v1.7-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
+Extraia **smash-v1.8-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
 Mantenha `smash.jar` e `runtime` junto ao executável. O jogo inclui o Java,
 abre em janela redimensionável e aceita um jogador por computador.
 
@@ -40,10 +40,11 @@ PC e celular têm identidades distintas na mesma classificação.
    imediatamente com o aviso **TODOS PRONTOS!**. Caso contrário, há até 15 s
    para aceitar. Trocar de robô durante a preparação exige novo aceite.
    O host pode cancelar a preparação. Ao fim do prazo, todos entram com o robô escolhido.
-4. **Partida**: melhor de 3 rounds (mínimo 3). Após o 3º round, líder único com 2+
-   vitórias é campeão; caso contrário, há rounds extras até alguém cumprir os dois requisitos.
-   Vence o round o último
-   sobrevivente; se todos explodirem juntos, é empate e ninguém pontua.
+4. **Partida** — Na melhor de 3, quem vence os dois primeiros rounds é campeão
+   por **2 a 0**. Se ficar 1 a 1, a partida segue para o terceiro round.
+   Se ainda não houver um líder isolado com pelo menos duas vitórias, há rounds
+   extras. O último sobrevivente vence o round. Se todos explodirem juntos,
+   o round termina empatado e ninguém pontua.
 5. **Controles**: joystick virtual à esquerda (arraste para dirigir); dois botões de
    poder à direita, com recarga (cooldown) visível. Bater nos outros tira vida conforme
    a velocidade/massa — explodiu, está fora do round.
@@ -91,7 +92,7 @@ No Linux, execute na raiz do projeto
 bash ./build-manual.sh
 ```
 
-O script verifica a assinatura de depuração e gera apenas `smash-v1.7.apk`
+O script verifica a assinatura de depuração e gera apenas `smash-v1.8.apk`
 na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
 
 **Para manter o nickname e a pontuação**, atualize o jogo por cima da instalação
@@ -146,6 +147,10 @@ de Canvas usadas pelas telas compartilhadas. O lançador nativo fica em `desktop
 
 ## Histórico de versões
 
+- **v1.8** (versionCode 9, 22/12/2026) — A partida termina em dois rounds
+  quando o mesmo jogador vence os dois, tanto no treino quanto na LAN.
+  No PC, o jogo reutiliza os fundos redimensionados e ajusta a espera entre
+  quadros para buscar 60 FPS.
 - **v1.7** (versionCode 8, 22/12/2026) — A largada aproveita as confirmações
   do lobby. O Tesla mostra o alcance do arco em azul (330 unidades no primeiro
   choque e 260 por salto) e o do EMP em violeta (270 unidades).
