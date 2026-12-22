@@ -1,9 +1,24 @@
 package android.graphics;
-// As duas formas do míssil são triângulos.
+
+import java.util.Arrays;
+
+/** Uma sequência de segmentos, aberta para raios ou fechada para polígonos. */
 public class Path {
-    float x,y,a,b,c,d;
-    int lines;
-    public void moveTo(float x,float y){this.x=x;this.y=y;lines=0;}
-    public void lineTo(float x,float y){if(lines++==0){a=x;b=y;}else{c=x;d=y;}}
-    public void close(){}
+    float[] points = new float[8];
+    int size;
+    boolean closed;
+
+    public void moveTo(float x, float y) {
+        size = 0;
+        closed = false;
+        lineTo(x, y);
+    }
+
+    public void lineTo(float x, float y) {
+        if (size == points.length) points = Arrays.copyOf(points, size * 2);
+        points[size++] = x;
+        points[size++] = y;
+    }
+
+    public void close() { closed = true; }
 }

@@ -4,11 +4,11 @@ Combate de robôs com visão de cima para Android 7.0 ou superior e Windows 10/1
 Treine contra a IA ou jogue com 2 a 4 pessoas na mesma rede local. Todos os dispositivos
 precisam usar a **mesma versão** do jogo.
 
-**Versão 1.6** · `versionCode 7` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+**Versão 1.7** · `versionCode 8` · `com.bruno.smash` · minSdk 24 · targetSdk 34
 
 ## Jogar no Windows
 
-Extraia **smash-v1.6-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
+Extraia **smash-v1.7-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
 Mantenha `smash.jar` e `runtime` junto ao executável. O jogo inclui o Java,
 abre em janela redimensionável e aceita um jogador por computador.
 
@@ -34,11 +34,12 @@ PC e celular têm identidades distintas na mesma classificação.
 2. **LAN**: todos na mesma rede Wi-Fi e com a **mesma versão** do jogo. O cliente toca em
    PROCURAR e a lista mostra as salas encontradas (nome do host, jogadores, versão).
    Versão diferente é recusada com mensagem nos dois lados. Máximo de 4 jogadores.
-3. **Lobby**: cada um escolhe 1 dos 4 robôs (modelos podem repetir — a cor do jogador
-   diferencia: vermelho, azul, verde, amarelo), cliente toca em PRONTO, host toca
-   INICIAR PARTIDA e abre a **preparação de 15 s**: todo mundo confirma o robô e
-   toca ACEITAR E ENTRAR (todos aceitando começa na hora; quem não aceitar entra
-   forçado com o robô selecionado). O host pode cancelar a preparação.
+3. **Lobby** — Cada jogador escolhe um robô e os convidados tocam em PRONTO.
+   O host pode ligar os **obstáculos** antes de tocar em INICIAR PARTIDA.
+   Esse botão confirma o host. Se todos já estiverem prontos, a contagem começa
+   imediatamente com o aviso **TODOS PRONTOS!**. Caso contrário, há até 15 s
+   para aceitar. Trocar de robô durante a preparação exige novo aceite.
+   O host pode cancelar a preparação. Ao fim do prazo, todos entram com o robô escolhido.
 4. **Partida**: melhor de 3 rounds (mínimo 3). Após o 3º round, líder único com 2+
    vitórias é campeão; caso contrário, há rounds extras até alguém cumprir os dois requisitos.
    Vence o round o último
@@ -90,7 +91,7 @@ No Linux, execute na raiz do projeto
 bash ./build-manual.sh
 ```
 
-O script verifica a assinatura de depuração e gera apenas `smash-v1.6.apk`
+O script verifica a assinatura de depuração e gera apenas `smash-v1.7.apk`
 na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
 
 **Para manter o nickname e a pontuação**, atualize o jogo por cima da instalação
@@ -145,6 +146,14 @@ de Canvas usadas pelas telas compartilhadas. O lançador nativo fica em `desktop
 
 ## Histórico de versões
 
+- **v1.7** (versionCode 8, 22/12/2026) — A largada aproveita as confirmações
+  do lobby. O Tesla mostra o alcance do arco em azul (330 unidades no primeiro
+  choque e 260 por salto) e o do EMP em violeta (270 unidades).
+  Com obstáculos ligados, o host sorteia de um a três a cada round. Muros
+  bloqueiam robôs e mísseis. Motores com espinhos empurram e causam 12 de dano.
+  A placa de fogo dá um aviso de 0,85 s e dispara uma vez, causando 22 de dano
+  a quem estiver com o centro do robô sobre ela. A recarga dura 2,5 s.
+  Os obstáculos começam desligados e a opção é mantida nas revanches.
 - **v1.6** (versionCode 7, 20/12/2026) — preparação de 15 s ao iniciar a
   partida no multiplayer: todo mundo escolhe o robô e aceita a entrada;
   quem não aceitar entra forçado com o robô selecionado.

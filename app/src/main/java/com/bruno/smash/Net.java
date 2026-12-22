@@ -401,7 +401,8 @@ public class Net {
         StringBuilder sb = new StringBuilder(MAGIC).append("|LOBBY|").append(game.phase)
             .append("|").append(++txSeq)
             .append("|").append(game.matchId == null ? "" : game.matchId)
-            .append(",").append(String.format(Locale.US, "%.2f", game.phaseTimer));
+            .append(",").append(String.format(Locale.US, "%.2f", game.phaseTimer))
+            .append(",").append(game.obstaclesEnabled ? 1 : 0);
         for (int i = 0; i < Game.MAX_PLAYERS; i++) {
             Game.Player p = game.players[i];
             if (p == null) continue;
@@ -474,7 +475,11 @@ public class Net {
               .append(",").append(fmt(e.amount)).append(",").append(e.slot);
         }
         sb.append("|").append(game.matchId == null ? "" : game.matchId);
-        sb.append("|").append(++txSeq);
+        sb.append("|").append(++txSeq).append("|").append(game.obstaclesEnabled ? 1 : 0);
+        for (Game.Obstacle o : game.obstacles)
+            sb.append(";").append(o.type).append(",").append((int)o.x).append(",").append((int)o.y)
+              .append(",").append(Math.round(o.timer * 1000));
+        sb.append("|").append(game.startedReady ? 1 : 0);
         return sb.toString();
     }
 
@@ -619,7 +624,7 @@ public class Net {
     }
 
     private boolean parseLobby(String[] f) {
-        // LOBBY|phase|seq|matchId,timer;slot,nome,tipo,pronto,ia,vitorias,conectado,idCelular,pontosTotal;...
+        // LOBBY|phase|seq|matchId,timer,obstaculos;slot,nome,tipo,pronto,ia,vitorias,conectado,idCelular,pontosTotal;...
         if (f.length < 5 || !acceptSeq(parseLong(f[3]))) return false;
         game.phase = parseInt(f[2]);
         String[] head = f[4].split(";", -1);
@@ -627,6 +632,7 @@ public class Net {
             String[] cab = head[0].split(",", -1);
             game.matchId = cab[0].trim();
             if (cab.length > 1) game.phaseTimer = parseFloat(cab[1]);
+            game.obstaclesEnabled = cab.length > 2 && cab[2].equals("1");
         }
         boolean[] seen = new boolean[Game.MAX_PLAYERS];
         for (int i = 1; i < head.length; i++) {
@@ -654,8 +660,8 @@ public class Net {
     }
 
     private boolean parseState(String[] f) {
-        // STATE|phase|round|timer|roundWinner|champion|wins,|robots|projectiles|mines|events|matchId|seq
-        if (f.length < 14 || !acceptSeq(parseLong(f[13]))) return false;
+        // STATE|phase|round|timer|roundWinner|champion|wins,|robots|projectiles|mines|events|matchId|seq|ativados;tipo,x,y,tempoMs|todosProntos
+        if (f.length < 16 || !acceptSeq(parseLong(f[13]))) return false;
         game.phase = parseInt(f[2]);
         game.round = parseInt(f[3]);
         game.phaseTimer = parseFloat(f[4]);
@@ -715,7 +721,18 @@ public class Net {
                         parseFloat(c[3]), parseInt(c[4])));
             }
         }
-        if (f.length > 12) game.matchId = f[12].trim();
+        game.matchId = f[12].trim();
+        game.startedReady = f[15].equals("1");
+        String[] layout = f[14].split(";");
+        game.obstaclesEnabled = layout.length > 0 && layout[0].equals("1");
+        game.obstacles.clear();
+        for (int i = 1; game.obstaclesEnabled && i < layout.length && i <= Game.MAX_OBSTACLES; i++) {
+            String[] fields = layout[i].split(",");
+            if (fields.length != 4) continue;
+            Game.Obstacle o = new Game.Obstacle(parseInt(fields[0]), parseInt(fields[1]), parseInt(fields[2]));
+            o.timer = parseInt(fields[3]) / 1000f;
+            game.obstacles.add(o);
+        }
         return true;
     }
 

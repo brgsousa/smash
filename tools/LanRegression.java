@@ -32,13 +32,15 @@ public class LanRegression extends Regression {
             }
             await(() -> guest.mySlot==1 && a.playerCount()==2,"entrada");
             synchronized (lock) {
+                a.obstaclesEnabled = true;
                 a.startPreparation();
                 host.broadcastLobby();
             }
-            await(() -> b.phase==Game.PH_PREP,"preparação");
+            await(() -> b.phase==Game.PH_PREP && b.obstaclesEnabled,"preparação");
             synchronized (lock) { guest.sendSet(3,true); }
             await(() -> a.players[1].type==3 && a.players[1].ready,"aceite");
             synchronized (lock) {
+                if (a.updatePreparation(.01f) != Game.PREP_COMECA) throw new AssertionError("largada");
                 a.matchId="teste";
                 a.startMatch();
                 host.beginMatchWait();
@@ -46,6 +48,19 @@ public class LanRegression extends Regression {
                 host.broadcastState();
             }
             await(() -> b.phase==Game.PH_COUNTDOWN && "teste".equals(b.matchId),"estado");
+            await(() -> b.startedReady && !b.obstacles.isEmpty() && b.obstacles.size()==a.obstacles.size(),"pista");
+            synchronized (lock) {
+                for (int i=0; i<a.obstacles.size(); i++) {
+                    Game.Obstacle x=a.obstacles.get(i), y=b.obstacles.get(i);
+                    if (x.x!=y.x || x.y!=y.y || x.type!=y.type) throw new AssertionError("obstáculo");
+                }
+                a.obstacles.clear();
+                Game.Obstacle pad = new Game.Obstacle(Game.Obstacle.FIRE,700,400);
+                pad.timer = .325f;
+                a.obstacles.add(pad);
+                host.broadcastState();
+            }
+            await(() -> b.obstacles.size()==1 && b.obstacles.get(0).timer==.325f,"temporizador");
             synchronized (lock) { guest.sendInput(1,0,true,false); }
             await(() -> host.allClientsEntered() && a.robots[1].jx==1 && a.robots[1].wantP1,"controle");
             synchronized (lock) {

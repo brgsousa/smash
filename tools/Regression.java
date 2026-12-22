@@ -46,8 +46,11 @@ public class Regression implements Net.Listener {
         check(g.playerCount() == 2, "saída atrasada");
         p.setPort(20002);
         g.startPreparation();
+        check(g.players[0].ready && g.players[1].ready, "preservar aceite do lobby");
+        check(g.updatePreparation(0) == Game.PREP_COMECA, "início imediato");
+        message(host, p, "SET|1|3|0|2");
         check(g.updatePreparation(.1f) == Game.PREP_CONTINUA, "aguardar aceite");
-        g.players[0].ready = g.players[1].ready = true;
+        message(host, p, "SET|1|3|1|3");
         check(g.updatePreparation(.1f) == Game.PREP_COMECA, "todos prontos");
         g.chooseType(1, 2);
         check(!g.players[1].ready, "trocar robô");
@@ -64,6 +67,49 @@ public class Regression implements Net.Listener {
         check(!host.allClientsEntered() && g.robots[1].jx == 0 && !g.robots[1].wantP1, "revanche");
         message(host, p, "INPUT|1|1|0|1|0|nova");
         check(host.allClientsEntered() && g.robots[1].jx == 1, "entrada e movimento");
+    }
+
+    private static void testArena() {
+        Game g = new Game();
+        g.addPlayer("A", 3, false);
+        g.addPlayer("B", 0, false);
+        g.startMatch();
+        check(g.obstacles.isEmpty(), "pista livre por padrão");
+        g.obstaclesEnabled = true;
+        for (int i = 0; i < 200; i++) {
+            g.startRound();
+            check(!g.obstacles.isEmpty() && g.obstacles.size() <= 3, "limite de obstáculos");
+            for (Game.Obstacle o : g.obstacles) {
+                for (Game.Robot r : g.robots) if (r != null)
+                    check(Math.hypot(o.x-r.x, o.y-r.y) > 160, "largada livre");
+                for (Game.Obstacle other : g.obstacles) if (o != other)
+                    check(Math.hypot(o.x-other.x, o.y-other.y) > 316, "passagem entre obstáculos");
+            }
+        }
+        g.obstacles.clear();
+        g.phase = Game.PH_FIGHT;
+        Game.Robot a = g.robots[0], b = g.robots[1];
+        a.x = 800; a.y = 421; a.vy = 200;
+        g.obstacles.add(new Game.Obstacle(Game.Obstacle.HORIZONTAL,800,500));
+        g.update(.02f);
+        check(a.y <= 420 && a.vy < 0, "rebote no muro");
+        g.obstacles.clear();
+        g.obstacles.add(new Game.Obstacle(Game.Obstacle.SPIKES,800,500));
+        a.y = 385; a.vy = 100;
+        g.update(.02f);
+        check(a.hp == a.maxHp-12 && a.vy < 0, "motor com espinhos");
+        g.obstacles.clear();
+        Game.Obstacle pad = new Game.Obstacle(Game.Obstacle.FIRE,800,500);
+        g.obstacles.add(pad);
+        a.y = 500; a.vy = 0;
+        g.update(.02f);
+        check(pad.timer > 0 && a.hp == a.maxHp-12, "aviso de chama");
+        a.x = 500; b.x = 800; b.y = 500;
+        for (int i=0; i<12; i++) g.update(.1f);
+        check(a.hp == a.maxHp-12 && b.hp == b.maxHp-22 && pad.timer < 0, "chama só no ocupante");
+        g.obstaclesEnabled = false;
+        g.startRound();
+        check(g.obstacles.isEmpty(), "desligar obstáculos");
     }
 
     private void testUdp() throws Exception {
@@ -99,6 +145,7 @@ public class Regression implements Net.Listener {
         check(!saved.awardChampion("m", "a", "A", 3) && saved.get("a").wins == 1, "duplicação");
         Regression tests = new Regression();
         synchronized (tests) { tests.testHost(); }
+        testArena();
         tests.testUdp();
         System.out.println("OK - regras, pontuação, preparação, rede e UDP local");
     }

@@ -6,8 +6,8 @@ import java.util.Random;
 
 /** Simulação autoritativa do S.M.A.S.H. (roda no host; no treino, no próprio aparelho). */
 public class Game {
-    public static final String VERSION = "1.6";
-    public static final int VERSION_CODE = 7;
+    public static final String VERSION = "1.7";
+    public static final int VERSION_CODE = 8;
     public static final float ARENA_W = 1600f, ARENA_H = 1000f, WALL = 52f;
     public static final int MAX_PLAYERS = 4;
 
@@ -27,6 +27,7 @@ public class Game {
         "Míssil teleguiado + Mina terrestre", "Arco elétrico + Pulso EMP"};
     public static final String[][] POWER_NAMES = {
         {"SERRA", "TURBO"}, {"MARTELO", "ONDA"}, {"MÍSSIL", "MINA"}, {"ARCO", "EMP"}};
+    public static final float ARC_RADIUS = 330f, CHAIN_RADIUS = 260f, EMP_RADIUS = 270f;
     public static final float HAMMER_RADIUS = 175f;
     public static final float[] TYPE_HP = {125f, 150f, 105f, 110f};
     public static final float[] TYPE_SPEED = {355f, 295f, 335f, 345f};
@@ -72,6 +73,30 @@ public class Game {
         public float x, y, armTime; public int owner;
     }
 
+    public static final int MAX_OBSTACLES = 3;
+    public static class Obstacle {
+        public static final int HORIZONTAL = 0, VERTICAL = 1, SPIKES = 2, FIRE = 3;
+        public static final float HALF_LENGTH = 78, WALL_RADIUS = 34, SPIKE_RADIUS = 70, PAD_RADIUS = 76;
+        public static final float DELAY = 0.85f, COOLDOWN = 2.5f, FLASH = 0.45f;
+        public final int type;
+        public final float x, y;
+        // Placa livre em zero, contagem positiva e recarga negativa.
+        public float timer;
+        public Obstacle(int type, float x, float y) {
+            this.type = type; this.x = x; this.y = y;
+        }
+        boolean occupiedBy(Robot r) {
+            return r != null && r.alive && Math.hypot(r.x - x, r.y - y) <= PAD_RADIUS;
+        }
+        // Distância ao eixo do muro arredondado ou ao centro do motor.
+        float offset(float delta, int axis) {
+            return type == axis ? delta - Math.max(-HALF_LENGTH, Math.min(HALF_LENGTH, delta)) : delta;
+        }
+        float radius() { return type == SPIKES ? SPIKE_RADIUS : WALL_RADIUS; }
+    }
+
+    public boolean obstaclesEnabled, startedReady;
+    public final List<Obstacle> obstacles = new ArrayList<>();
     public static class Event {
         public int code, slot; public float x, y, amount;
         public Event(int c, float x, float y, float a, int s) { code = c; this.x = x; this.y = y; amount = a; slot = s; }
@@ -139,28 +164,26 @@ public class Game {
     }
 
     public void startMatch() {
+        startedReady = !training && allHumansReady();
         for (Player p : players) if (p != null) p.wins = 0;
         round = 0; champion = -1;
         startRound();
     }
 
     // ---------------- preparação de 15 s (v1.6, só multiplayer) ----------------
-    /** Host tocou INICIAR PARTIDA: abre a preparação no lobby. Ninguém
-     *  começa pronto (nem o host): cada um escolhe o robô e aceita.
-     *  O ID da partida só nasce quando a partida realmente começa, então
-     *  cancelar a preparação não gera partida nem ponto. */
+    /** INICIAR confirma o host e preserva os aceites dos convidados. */
     public void startPreparation() {
         phase = PH_PREP;
         phaseTimer = PREP_SECONDS;
         lastPrepCountShown = 99;
         round = 0; champion = -1; roundWinner = -1;
         matchId = "";
-        projectiles.clear(); mines.clear(); events.clear();
+        projectiles.clear(); mines.clear(); events.clear(); obstacles.clear();
         for (int i = 0; i < MAX_PLAYERS; i++) {
             robots[i] = null;
             if (players[i] != null) {
                 players[i].wins = 0;
-                players[i].ready = players[i].ai;
+                if (i == 0) players[i].ready = true;
             }
         }
     }
@@ -240,6 +263,26 @@ public class Game {
             r.alive = true;
             robots[i] = r;
         }
+        obstacles.clear();
+        if (obstaclesEnabled) {
+            // Três faixas longe das largadas. Mesmo dois muros alinhados
+            // deixam passagem para um robô entre as extremidades.
+            int[] lanes = {0, 1, 2};
+            int count = 1 + rnd.nextInt(MAX_OBSTACLES);
+            for (int i = 0; i < count; i++) {
+                int index = i + rnd.nextInt(lanes.length - i);
+                int lane = lanes[index];
+                lanes[index] = lanes[i];
+                int type;
+                switch (rnd.nextInt(3)) {
+                    case 0: type = rnd.nextBoolean() ? Obstacle.HORIZONTAL : Obstacle.VERTICAL; break;
+                    case 1: type = Obstacle.SPIKES; break;
+                    default: type = Obstacle.FIRE;
+                }
+                obstacles.add(new Obstacle(type, 430 + 355 * lane + rnd.nextInt(31),
+                    275 + rnd.nextInt(451)));
+            }
+        }
         phase = PH_COUNTDOWN; phaseTimer = 3.6f; lastCountShown = 99; roundWinner = -1;
     }
 
@@ -308,6 +351,14 @@ public class Game {
         }
         updateRobots(dt, true);
         collideRobots();
+        for (Obstacle o : obstacles) {
+            if (o.type == Obstacle.FIRE) updateFire(o, dt);
+            else for (Robot r : robots) {
+                if (r == null || !r.alive) continue;
+                collideObstacle(o, r);
+                r.rx = r.x; r.ry = r.y;
+            }
+        }
         sawDamage(dt);
         updateProjectiles(dt);
         updateMines(dt);
@@ -353,6 +404,51 @@ public class Game {
             if (r.y > ARENA_H - WALL - rad) { r.y = ARENA_H - WALL - rad; if (r.vy > 0) { wallHit(r, r.vy); r.vy = -r.vy * 0.45f; } }
             r.rx = r.x; r.ry = r.y; r.rangle = r.angle;
         }
+    }
+
+    private void updateFire(Obstacle o, float dt) {
+        if (o.timer < 0) {
+            o.timer = Math.min(0, o.timer + dt);
+        } else if (o.timer == 0) {
+            for (Robot r : robots) if (o.occupiedBy(r)) {
+                o.timer = Obstacle.DELAY;
+                break;
+            }
+        } else if ((o.timer -= dt) <= 0) {
+            o.timer = -Obstacle.COOLDOWN;
+            for (Robot r : robots) if (o.occupiedBy(r)) hazardHit(r, 22);
+        }
+    }
+
+    private void hazardHit(Robot r, float amount) {
+        float before = r.hp;
+        damage(r, amount, -1);
+        emit(EV_HIT, r.x, r.y, amount, r.slot);
+        emit(EV_DAMAGE, r.x, r.y - 50, before - r.hp, r.slot);
+    }
+
+    private void collideObstacle(Obstacle o, Robot r) {
+        float dx = o.offset(r.x - o.x, Obstacle.HORIZONTAL);
+        float dy = o.offset(r.y - o.y, Obstacle.VERTICAL);
+        float d = (float) Math.hypot(dx, dy);
+        float limit = r.radius() + o.radius();
+        if (d >= limit) return;
+        if (d == 0) {
+            if (o.type == Obstacle.HORIZONTAL) dy = 1;
+            else dx = 1;
+        }
+        float nx = d == 0 ? dx : dx / d, ny = d == 0 ? dy : dy / d;
+        r.x += nx * (limit - d);
+        r.y += ny * (limit - d);
+        float impact = -(nx * r.vx + ny * r.vy);
+        if (impact <= 0) return;
+        float impulse = impact * 1.45f;
+        if (o.type == Obstacle.SPIKES) {
+            hazardHit(r, 12);
+            impulse = impact + 480;
+        } else wallHit(r, impact);
+        r.vx += nx * impulse;
+        r.vy += ny * impulse;
     }
 
     private void wallHit(Robot r, float impact) {
@@ -504,7 +600,7 @@ public class Game {
             case 3: // TESLA
                 if (which == 1) {
                     r.cd1 = CD1[3]; emit(EV_TESLA, r.x, r.y, 0, r.slot);
-                    Robot cur = r; float range = 330f;
+                    Robot cur = r; float range = ARC_RADIUS;
                     List<Integer> hit = new ArrayList<>();
                     for (int chain = 0; chain < 3; chain++) {
                         Robot best = null; float bd = range;
@@ -517,15 +613,15 @@ public class Game {
                         float dmg = 16f - chain * 4f;
                         damage(best, dmg, r.slot);
                         emit(EV_DAMAGE, best.x, best.y - 50, dmg, best.slot);
-                        emit(EV_TESLA, best.x, best.y, chain, best.slot);
-                        hit.add(best.slot); cur = best; range = 260f;
+                        emit(EV_TESLA, best.x, best.y, chain + 1, best.slot);
+                        hit.add(best.slot); cur = best; range = CHAIN_RADIUS;
                     }
                 } else {
                     r.cd2 = CD2[3]; r.shieldTime = 3.2f; emit(EV_EMP, r.x, r.y, 0, r.slot);
                     for (Robot o : robots) {
                         if (o == null || !o.alive || o == r) continue;
                         float d = (float) Math.hypot(o.x - r.x, o.y - r.y);
-                        if (d < 270f) {
+                        if (d < EMP_RADIUS) {
                             o.stunTime = Math.max(o.stunTime, 1.6f);
                             damage(o, 6f, r.slot);
                             emit(EV_DAMAGE, o.x, o.y - 50, 6, o.slot);
@@ -559,6 +655,12 @@ public class Game {
             p.vx = (float) Math.cos(p.angle) * sp; p.vy = (float) Math.sin(p.angle) * sp;
             p.x += p.vx * dt; p.y += p.vy * dt;
             boolean boom = p.life <= 0 || p.x < WALL || p.x > ARENA_W - WALL || p.y < WALL || p.y > ARENA_H - WALL;
+            for (Obstacle obstacle : obstacles) {
+                if (obstacle.type == Obstacle.FIRE) continue;
+                float dx = obstacle.offset(p.x - obstacle.x, Obstacle.HORIZONTAL);
+                float dy = obstacle.offset(p.y - obstacle.y, Obstacle.VERTICAL);
+                if (Math.hypot(dx, dy) <= obstacle.radius() + 12) boom = true;
+            }
             for (Robot o : robots) {
                 if (o == null || !o.alive || o.slot == p.owner) continue;
                 if (Math.hypot(o.x - p.x, o.y - p.y) < o.radius() + 12f) { boom = true; break; }

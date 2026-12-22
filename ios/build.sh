@@ -7,6 +7,8 @@ sources=("$core"/{Game,Score,Net,Nickname,MainActivity}.java desktop/graphics/{C
 work=build/ios
 mkdir -p "$work"
 javac --release 11 -encoding UTF-8 -d "$work/check" "${sources[@]}"
+javac --release 11 -encoding UTF-8 -cp "$work/check" -d "$work/check" ios/tests/IosPathRegression.java
+java -cp "$work/check" android.graphics.IosPathRegression
 if [[ ${1:-} == --check ]]; then exit 0; fi
 dist="$PWD/build/j2objc/dist"
 out=$(mktemp -d "$PWD/$work/build.XXXXXX")

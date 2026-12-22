@@ -44,7 +44,7 @@ public class MainActivity extends Platform implements Net.Listener {
     private boolean waitingStart = false;
     private long waitStartDeadline = 0;
     /** Última fase vista pelo cliente, para reagir às transições da
-     *  preparação de 15 s (v1.6): entrar nela desmarca o pronto, e o
+     *  preparação de até 15 s. O
      *  cancelamento pelo host volta ao lobby normal. Sob a stateLock. */
     private int lastPhaseSeen = Game.PH_LOBBY;
     private volatile boolean loopRunning = false;
@@ -197,6 +197,7 @@ public class MainActivity extends Platform implements Net.Listener {
         waitingStart = false;
         lastPhaseSeen = Game.PH_LOBBY;
         net.stop();
+        statusUntil = 0;
         game = new Game();
         net = new Net(game, this, stateLock, score);
         net.setMyDeviceId(myId);
@@ -207,7 +208,7 @@ public class MainActivity extends Platform implements Net.Listener {
         resetGame();
         game.training = false;
         Game.Player me = game.addPlayer(playerName, myType, false);
-        me.ready = true;
+        myReady = me.ready = true;
         me.deviceId = myId;
         if (!net.startHost()) { toast("Não consegui abrir a sala (porta ocupada?). Tente de novo."); return; }
         net.mySlot = 0;
@@ -267,18 +268,18 @@ public class MainActivity extends Platform implements Net.Listener {
         audio.setMusicIntensity(true);
     }
 
-    /** Host tocou INICIAR PARTIDA (v1.6): não começa na hora — abre a
-     *  preparação de 15 s no lobby para todo mundo escolher o robô e
-     *  aceitar a entrada. Quem não aceitar entra forçado com o robô
-     *  selecionado; se todos aceitarem antes, começa na hora. */
     private void hostStartMatch() {
         if (game.playerCount() < 2) { toast("Precisa de pelo menos 2 jogadores."); return; }
         if (game.phase == Game.PH_PREP) return;
         game.startPreparation();
-        myReady = false;
+        myReady = true;
+        if (game.updatePreparation(0) == Game.PREP_COMECA) {
+            beginMatchNow();
+            return;
+        }
         net.broadcastLobby();
         net.broadcastState();
-        setStatus("Preparação: 15 s para escolher o robô e aceitar!");
+        setStatus("Aguardando os outros jogadores…");
     }
 
     /** Host cancelou a preparação: volta ao lobby normal, sem partida
@@ -295,6 +296,7 @@ public class MainActivity extends Platform implements Net.Listener {
      *  preparação acabou (quem não aceitou entra com o robô selecionado). */
     private void beginMatchNow() {
         game.matchId = UUID.randomUUID().toString(); // partida nova, ID novo (revanche conta de novo)
+        statusUntil = 0;
         game.startMatch();
         // v1.5: segura a contagem até cada cliente confirmar que entrou
         // (ACK pelo INPUT/IN com o ID da partida). Enquanto espera, o loop
@@ -377,10 +379,8 @@ public class MainActivity extends Platform implements Net.Listener {
         if (game.training || net.isHost || net.mySlot < 0) return;
         if (game.phase != lastPhaseSeen) {
             if (game.phase == Game.PH_PREP) {
-                // preparação de 15 s (v1.6): fica no lobby escolhendo o
-                // robô; o pronto de antes não vale, precisa aceitar
-                myReady = false;
-                setStatus("O host vai começar! Escolha seu robô e toque em ACEITAR E ENTRAR.");
+                setStatus(myReady ? "Aguardando os outros jogadores…"
+                    : "Escolha seu robô e toque em ACEITAR E ENTRAR.");
                 audio.click();
             } else if (game.phase == Game.PH_LOBBY && lastPhaseSeen == Game.PH_PREP) {
                 Game.Player me = game.players[net.mySlot];
@@ -394,7 +394,7 @@ public class MainActivity extends Platform implements Net.Listener {
             screen = Screen.GAME;
             audio.setMusicIntensity(true);
             net.sendEntered(); // ACK: entrei na partida
-            setStatus("Partida começando...");
+            statusUntil = 0;
         } else if (!naArena && screen == Screen.GAME) {
             screen = Screen.LOBBY;
             myReady = false;
@@ -516,7 +516,12 @@ public class MainActivity extends Platform implements Net.Listener {
                             if (game.phase == Game.PH_PREP)
                                 game.phaseTimer = Math.max(0f, game.phaseTimer - dt);
                             netAcc += dt;
-                            if (netAcc >= 1.0f) { netAcc = 0f; net.sendPing(); }
+                            // Repete a escolha se o SET se perdeu antes de chegar ao host.
+                            Game.Player me = game.players[net.mySlot];
+                            if (me != null && (me.ready != myReady || me.type != myType) && netAcc >= 0.25f) {
+                                net.sendSet(myType, myReady);
+                                netAcc = 0;
+                            } else if (netAcc >= 1.0f) { netAcc = 0f; net.sendPing(); }
                         } else if (screen == Screen.LOBBY && net.isHost && !game.training) {
                             // host no lobby retransmite 1x/s: garante que
                             // cliente vindo da revanche volte ao lobby e que
@@ -658,6 +663,7 @@ public class MainActivity extends Platform implements Net.Listener {
             if (game.events.isEmpty()) return;
             List<Game.Event> evs = new ArrayList<>(game.events);
             game.events.clear();
+            Game.Event previousArc = null;
             for (Game.Event e : evs) {
                 audio.playEvent(e.code);
                 switch (e.code) {
@@ -675,8 +681,15 @@ public class MainActivity extends Platform implements Net.Listener {
                             shake = Math.min(22f, shake + 5f);
                         }
                         break;
-                    case Game.EV_WAVE: case Game.EV_EMP: spawnRing(e.x, e.y, e.code == Game.EV_EMP ? 0xFF66CCFF : 0xFFFFAA33); break;
-                    case Game.EV_TESLA: spawnSparks(e.x, e.y, 8, 0xFF99E6FF); break;
+                    case Game.EV_WAVE: spawnRing(e.x, e.y, 0xFFFFAA33); break;
+                    case Game.EV_EMP: pulses.add(new Pulse(e, null, Game.EMP_RADIUS)); break;
+                    case Game.EV_TESLA:
+                        // amount indica a origem (0) ou a ordem do alvo (1 a 3).
+                        pulses.add(new Pulse(e, e.amount == 0 ? null : previousArc,
+                            e.amount == 0 ? Game.ARC_RADIUS : e.amount < 3 ? Game.CHAIN_RADIUS : 0));
+                        previousArc = e;
+                        spawnSparks(e.x, e.y, 8, 0xFF99E6FF);
+                        break;
                     case Game.EV_DAMAGE: {
                         FloatText ft = new FloatText();
                         ft.x = e.x; ft.y = e.y; ft.life = 0.9f;
@@ -710,6 +723,12 @@ public class MainActivity extends Platform implements Net.Listener {
 
         void updateVisuals(float dt) {
             timeSec += dt;
+            if (screen != Screen.GAME || game.round != wreckRound) pulses.clear();
+            for (Iterator<Pulse> it = pulses.iterator(); it.hasNext();) {
+                Pulse pulse = it.next();
+                pulse.age += dt;
+                if (pulse.age >= 0.65f) it.remove();
+            }
             if (shake > 0) shake = Math.max(0, shake - dt * 42f);
             for (int i = 0; i < hammerHits.length; i++) {
                 if (hammerHits[i] == null) continue;
@@ -1136,7 +1155,7 @@ public class MainActivity extends Platform implements Net.Listener {
             if (prep) {
                 // contagem grande da preparação, igual nos dois celulares
                 // (relógio do host, transmitido no lobby/estado)
-                drawCenteredFit(c, "PREPARAÇÃO — A PARTIDA COMEÇA EM " + prepSeg + "s",
+                drawCenteredFit(c, "PREPARAÇÃO — RESTAM ATÉ " + prepSeg + "s",
                     w / 2f, h * 0.105f, w * 0.96f, h * 0.068f, h * 0.040f);
             } else {
                 textPaint.setTextSize(h * 0.068f);
@@ -1146,7 +1165,8 @@ public class MainActivity extends Platform implements Net.Listener {
             textPaint.setTextSize(h * 0.032f);
             textPaint.setColor(0xFFDDE6F2);
             if (prep) {
-                drawCenteredFit(c, "Escolha seu robô e toque em ACEITAR E ENTRAR. Se o tempo acabar, você entra com o robô selecionado.",
+                drawCenteredFit(c, myReady ? "Você já está pronto. Assim que todos aceitarem, a partida começa!"
+                        : "Escolha seu robô e toque em ACEITAR E ENTRAR. Se o tempo acabar, você entra com o robô selecionado.",
                     w / 2f, h * 0.155f, w * 0.96f, h * 0.032f, h * 0.022f);
                 // barra do tempo restante da preparação
                 float barW = w * 0.70f, barH = h * 0.014f;
@@ -1233,7 +1253,7 @@ public class MainActivity extends Platform implements Net.Listener {
                     // aceitar a entrada vale para host e convidados; quem
                     // já aceitou aparece com ✓ na linha de jogadores
                     button(c, "aceitar", myReady
-                            ? "PRONTO ✓ — AGUARDANDO OS OUTROS (tocar p/ desfazer)"
+                            ? "PRONTO ✓ — AGUARDANDO"
                             : "ACEITAR E ENTRAR",
                         w / 2f, h * 0.83f, w * 0.52f, h * 0.115f, myReady ? 0xFF2E8B4F : 0xFFC22E2E, true);
                 } else if (net.isHost) {
@@ -1244,6 +1264,10 @@ public class MainActivity extends Platform implements Net.Listener {
                 } else {
                     button(c, "pronto", myReady ? "PRONTO ✓ (tocar p/ desfazer)" : "ESTOU PRONTO!",
                         w / 2f, h * 0.83f, w * 0.52f, h * 0.115f, myReady ? 0xFF2E8B4F : 0xFFC22E2E, true);
+                }
+                if (!prep) {
+                    button(c, "obstaculos", game.obstaclesEnabled ? "OBSTÁCULOS ✓" : "SEM OBSTÁCULOS",
+                        w * 0.878f, h * 0.83f, w * 0.22f, h * 0.078f, game.obstaclesEnabled ? 0xFF24744A : 0xFF36567C, net.isHost);
                 }
                 if (prep && net.isHost) {
                     // host pode cancelar a preparação e voltar ao lobby
@@ -1258,6 +1282,144 @@ public class MainActivity extends Platform implements Net.Listener {
                         ? "Quem não aceitar em 15 s entra com o robô selecionado • trocar de robô desmarca o pronto"
                         : "Melhor de 3 rounds (desempate com rounds extras) • último sobrevivente vence • até 4 jogadores",
                     w * 0.59f, h * 0.955f, w * 0.76f, h * 0.028f, h * 0.020f);
+            }
+        }
+
+        private final Paint fx = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final List<Pulse> pulses = new ArrayList<>();
+        private class Pulse {
+            final Game.Event hit, from;
+            final float radius;
+            float age;
+            Pulse(Game.Event hit, Game.Event from, float radius) {
+                this.hit = hit;
+                this.from = from;
+                this.radius = radius;
+                age = -0.055f * hit.amount;
+            }
+        }
+
+        private void drawPulse(Canvas c, Pulse pulse) {
+            if (pulse.age < 0 || pulse.radius == 0) return;
+            float fade = Math.min(1, (0.65f - pulse.age) / 0.32f);
+            float r = pulse.radius;
+            int color = pulse.hit.code == Game.EV_EMP ? 0xFFBA8AFF : 0xFF52E9FF;
+            c.save();
+            c.translate(pulse.hit.x, pulse.hit.y);
+            fx.setStyle(Paint.Style.FILL);
+            fx.setColor(color);
+            fx.setAlpha((int)(fade * (pulse.from == null ? 36 : 16)));
+            c.drawCircle(0, 0, r, fx);
+            fx.setStyle(Paint.Style.STROKE);
+            fx.setStrokeWidth(pulse.from == null ? 6 : 3);
+            fx.setAlpha((int)(fade * (pulse.from == null ? 240 : 145)));
+            c.drawCircle(0, 0, r, fx);
+            float progress = Math.min(1, pulse.age / 0.32f);
+            fx.setAlpha((int)(180 * (1 - progress)));
+            fx.setStrokeWidth(12);
+            c.drawCircle(0, 0, r * progress, fx);
+            fx.setColor(0xFFEFFFFF);
+            fx.setAlpha((int)(230 * fade));
+            fx.setStrokeWidth(4);
+            for (int i = 0; i < 8; i++)
+                c.drawArc(-r, -r, r, r, i * 45 + pulse.age * 120, 13, false, fx);
+            c.restore();
+        }
+
+        private void drawBolt(Canvas c, Pulse pulse) {
+            if (pulse.age < 0 || pulse.age > 0.38f) return;
+            float dx = pulse.hit.x - pulse.from.x, dy = pulse.hit.y - pulse.from.y;
+            float length = (float)Math.hypot(dx, dy);
+            c.save();
+            c.translate(pulse.from.x, pulse.from.y);
+            c.rotate((float)Math.toDegrees(Math.atan2(dy, dx)));
+            Path bolt = new Path();
+            bolt.moveTo(0, 0);
+            for (int i = 1; i < 10; i++)
+                bolt.lineTo(length * i / 10, 14 * (float)Math.sin(3.5 * i + timeSec * 44));
+            bolt.lineTo(length, 0);
+            fx.setStyle(Paint.Style.STROKE);
+            fx.setColor(0xAA00A6FF);
+            fx.setStrokeWidth(15);
+            c.drawPath(bolt, fx);
+            fx.setColor(0xFFFFFFFF);
+            fx.setStrokeWidth(5);
+            c.drawPath(bolt, fx);
+            c.restore();
+        }
+
+        private void drawObstacle(Canvas c, Game.Obstacle o) {
+            c.save();
+            c.translate(o.x, o.y);
+            fx.setStyle(Paint.Style.FILL);
+            fx.setColor(0xFF10141D);
+            if (o.type == Game.Obstacle.FIRE) {
+                float r = Game.Obstacle.PAD_RADIUS;
+                c.drawCircle(0, 0, r, fx);
+                fx.setStyle(Paint.Style.STROKE);
+                fx.setStrokeWidth(8);
+                fx.setColor(o.timer < 0 ? 0xFF515967 : 0xFFFF852C);
+                c.drawCircle(0, 0, r - 4, fx);
+                if (o.timer > 0) {
+                    fx.setColor(0xFFFFEF68);
+                    c.drawArc(8-r, 8-r, r-8, r-8, -90, 360 * o.timer / Game.Obstacle.DELAY, false, fx);
+                }
+                fx.setStyle(Paint.Style.FILL);
+                fx.setColor(o.timer > 0 ? 0xFFFF3920 : o.timer < 0 ? 0xFF343B46 : 0xFF9E3916);
+                c.drawCircle(0, 0, 56, fx);
+                fx.setColor(0xFF191E26);
+                for (int i = -2; i <= 2; i++)
+                    c.drawRoundRect(-37, i*16-5, 37, i*16+5, 4, 4, fx);
+            } else if (o.type == Game.Obstacle.SPIKES) {
+                c.rotate(timeSec * 210);
+                Path tooth = new Path();
+                tooth.moveTo(-14, -41);
+                tooth.lineTo(8, -Game.Obstacle.SPIKE_RADIUS);
+                tooth.lineTo(12, -41);
+                tooth.close();
+                fx.setColor(0xFFE3EAF4);
+                for (int i = 0; i < 12; i++) {
+                    c.drawPath(tooth, fx);
+                    c.rotate(30);
+                }
+                fx.setColor(0xFF171D28);
+                c.drawCircle(0, 0, 49, fx);
+                fx.setColor(0xFFE33B23);
+                c.drawCircle(0, 0, 40, fx);
+                fx.setColor(0xFF4D5968);
+                c.drawCircle(0, 0, 29, fx);
+                fx.setColor(0xFFE3EAF4);
+                c.drawRect(-12, -12, 12, 12, fx);
+            } else {
+                if (o.type == Game.Obstacle.VERTICAL) c.rotate(90);
+                float r = Game.Obstacle.WALL_RADIUS, end = Game.Obstacle.HALF_LENGTH + r;
+                c.drawRoundRect(-end, -r, end, r, r, r, fx);
+                fx.setColor(0xFF7E8996);
+                c.drawRoundRect(-end+5, -r+4, end-5, r-10, r-6, r-6, fx);
+                fx.setColor(0xFF222933);
+                c.drawRect(-70, -22, 70, 16, fx);
+                c.drawCircle(-88, -3, 8, fx);
+                c.drawCircle(88, -3, 8, fx);
+                fx.setColor(0xFFFFBD24);
+                fx.setStrokeWidth(12);
+                for (int i = -60; i < 60; i += 24) c.drawLine(i, 14, i+15, -20, fx);
+            }
+            c.restore();
+        }
+
+        private void drawFlames(Canvas c, Game.Obstacle o) {
+            float t = (o.timer + Game.Obstacle.COOLDOWN) / Game.Obstacle.FLASH;
+            float height = 140 * (float)Math.sin(Math.PI * t);
+            fx.setStyle(Paint.Style.FILL);
+            fx.setColor(0xAAFF4A00);
+            c.drawCircle(o.x, o.y, Game.Obstacle.PAD_RADIUS, fx);
+            for (int i = -2; i <= 2; i++) {
+                float x = o.x + i * 23, y = o.y + 30;
+                float h = height * (0.85f + 0.25f * (float)Math.sin(i * 5 + timeSec * 32));
+                fx.setColor(0xFFFF6918);
+                c.drawOval(new RectF(x-23, y-h, x+23, y), fx);
+                fx.setColor(0xFFFFE462);
+                c.drawOval(new RectF(x-14, y-h*0.62f, x+14, y), fx);
             }
         }
 
@@ -1279,6 +1441,8 @@ public class MainActivity extends Platform implements Net.Listener {
                 c.drawBitmap(arenaBmp, null, new RectF(0, 0, Game.ARENA_W, Game.ARENA_H), paint);
             // paredes com profundidade
             drawWalls(c);
+            for (Game.Obstacle o : game.obstacles) drawObstacle(c, o);
+            for (Pulse pulse : pulses) drawPulse(c, pulse);
             // destroços no chão: camada abaixo de minas, partículas e robôs
             // vivos — quem passa por cima aparece por cima do destroço
             for (Wreck wk : wrecks) drawWreck(c, wk);
@@ -1290,6 +1454,10 @@ public class MainActivity extends Platform implements Net.Listener {
             drawParticles(c, true);
             // robôs vivos (o morto vira destroço no chão, desenhado acima)
             for (Game.Robot r : game.robots) if (r != null && r.alive) drawRobot(c, r);
+            for (Game.Obstacle o : game.obstacles)
+                if (o.type == Game.Obstacle.FIRE && o.timer < -Game.Obstacle.COOLDOWN + Game.Obstacle.FLASH)
+                    drawFlames(c, o);
+            for (Pulse pulse : pulses) if (pulse.from != null) drawBolt(c, pulse);
             // misseis
             for (Game.Projectile p : game.projectiles) drawMissile(c, p);
             drawParticles(c, false);
@@ -1734,7 +1902,10 @@ public class MainActivity extends Platform implements Net.Listener {
             c.drawText(txt, w / 2f, h * 0.52f, textPaint);
             textPaint.setTextSize(h * 0.045f);
             textPaint.setColor(0xFFFFFFFF);
-            c.drawText("ROUND " + game.round + " — último sobrevivente vence!", w / 2f, h * 0.20f, textPaint);
+            String title = "ROUND " + game.round + " — último sobrevivente vence!";
+            if (game.round == 1 && !game.training)
+                title = game.startedReady ? "TODOS PRONTOS! VAMOS COMEÇAR!" : "TEMPO ESGOTADO! VAMOS COMEÇAR!";
+            drawCenteredFit(c, title, w / 2f, h * 0.19f, w * 0.76f, h * 0.045f, h * 0.030f);
         }
 
         private void drawRoundEnd(Canvas c, int w, int h) {
@@ -1880,6 +2051,12 @@ public class MainActivity extends Platform implements Net.Listener {
                 case "mudo":
                     audio.setMuted(!audio.muted);
                     prefs.edit().putBoolean("mudo", audio.muted).apply();
+                    break;
+                case "obstaculos":
+                    if (net.isHost && game.phase == Game.PH_LOBBY) {
+                        game.obstaclesEnabled = !game.obstaclesEnabled;
+                        net.broadcastLobby();
+                    }
                     break;
                 case "iniciar": hostStartMatch(); break;
                 case "aceitar":

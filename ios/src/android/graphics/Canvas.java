@@ -72,12 +72,35 @@ public class Canvas {
             startAngle:start*M_PI/180 endAngle:(start+sweep)*M_PI/180 clockwise:sweep>=0];
         [smashRGBA(argb) setStroke];path.lineWidth=width;[path stroke];
     ]-*/;
-    public void drawLine(float x,float y,float a,float b,Paint p){lines(x,y,a,b,0,0,p.color,p.width);}
-    public void drawPath(Path v,Paint p){lines(v.x,v.y,v.a,v.b,v.c,v.d,p.color,0);}
-    private native void lines(float x,float y,float a,float b,float c,float d,int argb,float width) /*-[
+    public void drawLine(float x,float y,float a,float b,Paint p){
+        beginPath(x,y);
+        addPoint(a,b);
+        paintPath(p.color,p.width,false);
+    }
+
+    public void drawPath(Path path,Paint p){
+        if(path.size < 4) return;
+        beginPath(path.points[0],path.points[1]);
+        for(int i=2;i<path.size;i+=2) addPoint(path.points[i],path.points[i+1]);
+        paintPath(p.color,p.style==Paint.Style.STROKE?p.width:0,path.closed);
+    }
+
+    private native void beginPath(float x,float y) /*-[
         CGContextRef ctx=UIGraphicsGetCurrentContext();
-        [smashRGBA(argb) set];CGContextBeginPath(ctx);CGContextMoveToPoint(ctx,x,y);CGContextAddLineToPoint(ctx,a,b);
-        if(width>0){CGContextSetLineWidth(ctx,width);CGContextStrokePath(ctx);}
-        else{CGContextAddLineToPoint(ctx,c,d);CGContextFillPath(ctx);}
+        CGContextBeginPath(ctx);
+        CGContextMoveToPoint(ctx,x,y);
+    ]-*/;
+    private native void addPoint(float x,float y) /*-[
+        CGContextAddLineToPoint(UIGraphicsGetCurrentContext(),x,y);
+    ]-*/;
+    private native void paintPath(int argb,float width,boolean closed) /*-[
+        CGContextRef ctx=UIGraphicsGetCurrentContext();
+        if(closed) CGContextClosePath(ctx);
+        [smashRGBA(argb) set];
+        if(width>0){
+            CGContextSetLineWidth(ctx,width);
+            CGContextSetLineJoin(ctx,kCGLineJoinRound);
+            CGContextStrokePath(ctx);
+        }else CGContextFillPath(ctx);
     ]-*/;
 }
