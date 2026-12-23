@@ -6,7 +6,7 @@ set -e
 cd "$(dirname "$0")"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
 if [[ -z "$ANDROID_HOME$ANDROID_SDK_ROOT" && ! -d "$SDK" ]]; then SDK="$HOME/android-sdk"; fi
-BT="$SDK/build-tools/34.0.0"
+BT="$SDK/build-tools/${ANDROID_BUILD_TOOLS_VERSION:-34.0.0}"
 PLAT="$SDK/platforms/android-34/android.jar"
 if [[ -n "$JAVA_HOME" ]]; then export PATH="$JAVA_HOME/bin:$PATH"; fi
 for tool in java javac keytool zip "$BT/aapt2" "$BT/d8" "$BT/zipalign" "$BT/apksigner"; do
@@ -30,7 +30,7 @@ javac -encoding UTF-8 --release 11 -cp "$PLAT" -d build/manual/classes \
   build/manual/gen/com/bruno/smash/R.java \
   app/src/main/java/com/bruno/smash/*.java
 
-"$BT/d8" --lib "$PLAT" --output build/manual/dex \
+"$BT/d8" --lib "$PLAT" --min-api 24 --output build/manual/dex \
   $(find build/manual/classes -name "*.class")
 
 cp build/manual/app-unsigned.apk build/manual/app.apk

@@ -85,13 +85,19 @@ java -cp "$jar:build/tests" com.bruno.smash.LanRegression
 ## Como gerar o APK
 
 Instale o JDK 17 ou superior e o Android SDK com a plataforma Android 34 e
-Build Tools 34.0.0. Defina `ANDROID_HOME` com o caminho do SDK e deixe o JDK
+Build Tools 34.0.0 (com JDK 17) ou uma versão mais recente. Defina `ANDROID_HOME` com o caminho do SDK e deixe o JDK
 no `PATH` ou defina `JAVA_HOME`. Instale também o utilitário `zip`.
 
 No Linux, execute na raiz do projeto
 
 ```bash
 bash ./build-manual.sh
+```
+
+Com JDK 21, se o D8 do Build Tools 34 falhar, use o Build Tools 36.1.0:
+
+```bash
+ANDROID_BUILD_TOOLS_VERSION=36.1.0 bash ./build-manual.sh
 ```
 
 O script verifica a assinatura de depuração e gera apenas `smash-v1.9.apk`
