@@ -1,6 +1,6 @@
 # S.M.A.S.H. no VS Code — como importar e continuar daqui
 
-Este pacote é o projeto completo do jogo (v1.8), já organizado para abrir
+Este pacote é o projeto completo do jogo (v1.9), já organizado para abrir
 no VS Code e continuar o desenvolvimento de lá, inclusive com o Codex.
 
 ## 1. Abrir o projeto no Linux
@@ -23,7 +23,7 @@ Se nenhuma variável estiver definida, procura em `~/Android/Sdk` e
 Pressione **Ctrl+Shift+B** para executar a tarefa **Gerar APK (build manual)**.
 No terminal, o comando equivalente é `bash ./build-manual.sh`.
 
-O arquivo `smash-v1.8.apk` fica na raiz do projeto. Para atualizar o jogo
+O arquivo `smash-v1.9.apk` fica na raiz do projeto. Para atualizar o jogo
 mantendo o nickname e a pontuação, use a mesma chave de assinatura da
 instalação anterior.
 
@@ -37,7 +37,7 @@ selecione **Gerar ZIP portátil para Windows x64**. Veja os pré-requisitos no
 - O arquivo **`AGENTS.md`** na raiz já traz o contexto do projeto para o
   agente: estrutura, regras do jogo que não podem quebrar, acentuação,
   como subir a versão. O Codex lê esse arquivo automaticamente.
-- O **`README.md`** tem o histórico completo das versões 1.0 a 1.8.
+- O **`README.md`** tem o histórico completo das versões 1.0 a 1.9.
 
 ## 5. Ao lançar uma versão nova
 Atualize `versionCode` e `versionName` em `app/build.gradle` e os valores

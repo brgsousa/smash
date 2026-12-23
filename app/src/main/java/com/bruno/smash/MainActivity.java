@@ -34,6 +34,8 @@ public class MainActivity extends Platform implements Net.Listener {
     private int myType = 0;
     private boolean myReady = false;
     private int trainBots = 3;
+    private boolean trainObstacles = false;
+    private Game.BotDifficulty trainDifficulty = Game.BotDifficulty.MEDIUM;
     private final List<Net.Room> rooms = new ArrayList<>();
     private String statusMsg = "";
     private long statusUntil = 0;
@@ -256,6 +258,8 @@ public class MainActivity extends Platform implements Net.Listener {
     private void startTraining() {
         resetGame();
         game.training = true;
+        game.obstaclesEnabled = trainObstacles;
+        game.botDifficulty = trainDifficulty;
         Game.Player me = game.addPlayer(playerName, myType, false);
         me.ready = true;
         String[] botNames = {"FÚRIA", "TITÂNIO", "VOLTAGEM"};
@@ -952,7 +956,7 @@ public class MainActivity extends Platform implements Net.Listener {
             float cy;
             switch (screen) {
                 case LOBBY: cy = h * 0.745f; break;      // entre jogadores e INICIAR
-                case TRAIN_SETUP: cy = h * 0.815f; break; // entre +/- e LUTAR
+                case TRAIN_SETUP: cy = h * 0.825f; break; // entre dificuldade e LUTAR
                 case GAME: cy = h * 0.158f; break;        // abaixo do placar do HUD
                 default: cy = h * 0.042f; break;          // topo, acima dos títulos
             }
@@ -1221,9 +1225,23 @@ public class MainActivity extends Platform implements Net.Listener {
             if (training) {
                 textPaint.setTextAlign(Paint.Align.CENTER);
                 textPaint.setColor(0xFFFFFFFF);
-                c.drawText("Robôs IA adversários: " + trainBots, w / 2f, y, textPaint);
-                button(c, "bots-", "−", w * 0.36f, y + h * 0.075f, w * 0.09f, h * 0.085f, 0xFF444B5A, trainBots > 1);
-                button(c, "bots+", "+", w * 0.64f, y + h * 0.075f, w * 0.09f, h * 0.085f, 0xFF444B5A, trainBots < 3);
+                c.drawText("Robôs IA: " + trainBots, w * 0.23f, h * 0.675f, textPaint);
+                button(c, "bots-", "−", w * 0.07f, h * 0.665f, w * 0.08f, h * 0.085f, 0xFF444B5A, trainBots > 1);
+                button(c, "bots+", "+", w * 0.39f, h * 0.665f, w * 0.08f, h * 0.085f, 0xFF444B5A, trainBots < 3);
+                button(c, "treinoObstaculos", trainObstacles ? "OBSTÁCULOS ✓" : "SEM OBSTÁCULOS",
+                    w * 0.72f, h * 0.665f, w * 0.43f, h * 0.085f, trainObstacles ? 0xFF24744A : 0xFF36567C, true);
+
+                textPaint.setTextSize(h * 0.034f);
+                textPaint.setColor(0xFFFFFFFF);
+                c.drawText("Dificuldade:", w * 0.12f, h * 0.775f, textPaint);
+                Game.BotDifficulty[] levels = Game.BotDifficulty.values();
+                for (int i = 0; i < levels.length; i++) {
+                    Game.BotDifficulty level = levels[i];
+                    boolean selected = trainDifficulty == level;
+                    button(c, "dificuldade" + i, level.label + (selected ? " ✓" : ""),
+                        w * (0.365f + 0.247f * i), h * 0.765f, w * 0.216f, h * 0.085f,
+                        selected ? 0xFF24744A : 0xFF36567C, true);
+                }
                 button(c, "lutar", "LUTAR!", w / 2f, h * 0.905f, w * 0.36f, h * 0.11f, 0xFFC22E2E, true);
                 button(c, "voltar", "VOLTAR", w * 0.13f, h * 0.905f, w * 0.20f, h * 0.10f, 0xFF444B5A, true);
             } else {
@@ -2104,6 +2122,13 @@ public class MainActivity extends Platform implements Net.Listener {
                     net.sendSet(myType, myReady);
                     break;
                 case "lutar": startTraining(); break;
+                case "treinoObstaculos":
+                    if (screen == Screen.TRAIN_SETUP) trainObstacles = !trainObstacles;
+                    break;
+                case "dificuldade0": case "dificuldade1": case "dificuldade2":
+                    if (screen == Screen.TRAIN_SETUP)
+                        trainDifficulty = Game.BotDifficulty.values()[id.charAt(id.length() - 1) - '0'];
+                    break;
                 case "bots-": trainBots = Math.max(1, trainBots - 1); break;
                 case "bots+": trainBots = Math.min(3, trainBots + 1); break;
                 case "revanche": rematchToLobby(); break;

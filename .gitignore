@@ -3,4 +3,5 @@ app/build/
 .gradle/
 local.properties
 *.apk
-/smash-v*-windows-x64.zip
+!/smash-v*.apk
+# Pacotes finais na raiz podem ser versionados; intermediários continuam ignorados.
