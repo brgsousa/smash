@@ -42,8 +42,23 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Android SDK
-        run: sdkmanager --install "platforms;android-34" "build-tools;36.1.0"
+      - name: Android SDK (pacotes oficiais verificados)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/smash-android-sdk"
+          work="$RUNNER_TEMP/smash-android-download"
+          mkdir -p "$sdk/platforms" "$sdk/build-tools" "$work"
+          cd "$work"
+          curl --fail --silent --show-error --location --retry 3 https://dl.google.com/android/repository/platform-34-ext7_r03.zip --output platform.zip
+          curl --fail --silent --show-error --location --retry 3 https://dl.google.com/android/repository/build-tools_r36.1_linux.zip --output tools.zip
+          printf '%s\n' '16fdb74c55e59ae3ef52def135aec713508467bd56d7dabcd8c9be31fa8b20f3  platform.zip' 'a7b5889e4a79fcf3b0976bef40d401f4240fb1eed891d9d91169da1111e11d78  tools.zip' | sha256sum -c -
+          unzip -q platform.zip -d "$sdk/platforms"
+          unzip -q tools.zip -d "$sdk/build-tools"
+          mv "$sdk/build-tools/android-16" "$sdk/build-tools/36.1.0"
+          test -f "$sdk/platforms/android-34/android.jar"
+          test -x "$sdk/build-tools/36.1.0/apksigner"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
       - name: Compilar e assinar APK oficial
         id: apk
         shell: bash
