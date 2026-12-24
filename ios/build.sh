@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 core=app/src/main/java/com/bruno/smash
-sources=("$core"/{Game,Score,Net,Nickname,MainActivity}.java desktop/graphics/{Color,Shader}.java
+sources=("$core"/{Game,Score,Net,Nickname,MainActivity,ArenaScene}.java desktop/graphics/{Color,Shader}.java
     ios/src/android/{graphics,view}/*.java ios/src/com/bruno/smash/*.java)
 work=build/ios
 mkdir -p "$work"

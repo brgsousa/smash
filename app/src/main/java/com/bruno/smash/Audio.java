@@ -4,18 +4,31 @@ import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.MediaPlayer;
 import android.media.SoundPool;
+import java.util.ArrayList;
+import java.util.Collections;
 
 /** Música em loop + efeitos sonoros do S.M.A.S.H. */
 public class Audio {
     private final Context ctx;
     private SoundPool pool;
     private MediaPlayer music;
+    private final ArrayList<Integer> tracks=new ArrayList<>(), queue=new ArrayList<>();
+    private int lastTrack;
+    private boolean musicActive=false;
+    private float musicVolume=.42f;
     public boolean muted = false;
     private final int[] sfx = new int[16]; // indexado pelo codigo de evento do Game
     private int clickId;
 
     public Audio(Context ctx) {
         this.ctx = ctx;
+        // A trilha legada permanece no repertório. Faixas adicionais são opcionais,
+        // para que builds sem novos arquivos de áudio continuem funcionando.
+        tracks.add(R.raw.musica);
+        for(int i=1;i<=3;i++){
+            int id=ctx.getResources().getIdentifier("musica_"+i,"raw",ctx.getPackageName());
+            if(id!=0)tracks.add(id);
+        }
         AudioAttributes attrs = new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_GAME)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -52,36 +65,52 @@ public class Audio {
         }
     }
 
-    public void startMusic() {
-        if (muted) return;
-        try {
-            if (music == null) {
-                music = MediaPlayer.create(ctx, R.raw.musica);
-                if (music == null) return;
-                music.setLooping(true);
-                music.setVolume(0.5f, 0.5f);
-            }
-            if (!music.isPlaying()) music.start();
-        } catch (Exception ignored) {}
-    }
-
-    public void setMusicIntensity(boolean arena) {
-        if (music != null) {
-            float v = arena ? 0.62f : 0.42f;
-            try { music.setVolume(v, v); } catch (Exception ignored) {}
+    private int nextTrack() {
+        if(queue.isEmpty()){
+            queue.addAll(tracks);Collections.shuffle(queue);
+            if(queue.size()>1&&queue.get(0)==lastTrack)Collections.swap(queue,0,1);
         }
+        return queue.remove(0);
+    }
+    private synchronized void playNextTrack() {
+        if(!musicActive||muted)return;
+        try{
+            if(music!=null){music.release();music=null;}
+            lastTrack=nextTrack();
+            music=MediaPlayer.create(ctx,lastTrack);
+            if(music==null)return;
+            music.setLooping(tracks.size()==1);
+            music.setVolume(musicVolume,musicVolume);
+            music.setOnCompletionListener(player->{
+                synchronized(Audio.this){
+                    if(player==music&&musicActive&&!muted)playNextTrack();
+                }
+            });
+            music.start();
+        }catch(Exception ignored){}
+    }
+    public synchronized void startMusic() {
+        if(muted)return;
+        musicActive=true;
+        try{
+            if(music==null)playNextTrack();else if(!music.isPlaying())music.start();
+        }catch(Exception ignored){}
+    }
+    public synchronized void setMusicIntensity(boolean arena) {
+        musicVolume=arena?.62f:.42f;
+        try{if(music!=null)music.setVolume(musicVolume,musicVolume);}catch(Exception ignored){}
+    }
+    public synchronized void pauseMusic() {
+        musicActive=false;
+        try{if(music!=null&&music.isPlaying())music.pause();}catch(Exception ignored){}
+    }
+    public synchronized void setMuted(boolean m) {
+        muted=m;
+        if(m)pauseMusic(); else startMusic();
     }
 
-    public void pauseMusic() {
-        try { if (music != null && music.isPlaying()) music.pause(); } catch (Exception ignored) {}
-    }
-
-    public void setMuted(boolean m) {
-        muted = m;
-        if (m) pauseMusic(); else startMusic();
-    }
-
-    public void release() {
+    public synchronized void release() {
+        musicActive=false;
         try { if (music != null) { music.release(); music = null; } } catch (Exception ignored) {}
         try { if (pool != null) { pool.release(); pool = null; } } catch (Exception ignored) {}
     }

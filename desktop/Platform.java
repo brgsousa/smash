@@ -79,6 +79,7 @@ abstract class Platform {
     }
 
     void setContentView(Surface view) { surface = view; }
+    boolean drawArena3D(ArenaScene scene) { return false; }
     Bitmap image(String name) {
         try { return new Bitmap(ImageIO.read(getClass().getResource("/drawable-nodpi/"+name+".png"))); }
         catch (IOException e) { throw new UncheckedIOException(e); }

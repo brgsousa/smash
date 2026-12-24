@@ -5,3 +5,10 @@ local.properties
 *.apk
 !/smash-v*.apk
 # Pacotes finais na raiz podem ser versionados; intermediários continuam ignorados.
+
+# Nunca publicar chaves de assinatura nem credenciais locais.
+*.keystore
+*.jks
+*.p12
+*.pfx
+.env

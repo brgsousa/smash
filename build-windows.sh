@@ -10,7 +10,7 @@ pkg="$out/SMASH"
 mkdir -p "$out"
 rm -rf "$out/classes"
 javac --release 17 -encoding UTF-8 -d "$out/classes" desktop/*.java desktop/graphics/*.java \
-    "$src"/{Game,Net,Nickname,Score,MainActivity}.java
+    "$src"/{Game,Net,Nickname,Score,MainActivity,ArenaScene,ArenaModels}.java
 mkdir -p "$pkg"
 jar --create --file "$pkg/smash.jar" --main-class com.bruno.smash.Platform \
     -C "$out/classes" . -C "$res" drawable-nodpi -C "$res" raw
