@@ -144,6 +144,54 @@ public class Regression implements Net.Listener {
         check(g.obstacles.isEmpty(), "desligar obstáculos");
     }
 
+    private static void testTrainingDifficulty() throws Exception {
+        var ai = Game.class.getDeclaredMethod("aiControl", Game.Robot.class, float.class);
+        ai.setAccessible(true);
+        var random = Game.class.getDeclaredField("rnd");
+        random.setAccessible(true);
+        check(new Game().botDifficulty == Game.BotDifficulty.MEDIUM, "treino médio por padrão");
+        float[] reaction = new float[3];
+        float[] movement = new float[3];
+        int[] firstPower = new int[3], secondPower = new int[3];
+        for (Game.BotDifficulty level : Game.BotDifficulty.values()) {
+            Game g = new Game();
+            g.training = true;
+            g.botDifficulty = level;
+            g.addPlayer("Humano", 0, false);
+            g.addPlayer("IA", 3, true);
+            g.obstaclesEnabled = true;
+            g.startMatch();
+            check(!g.obstacles.isEmpty(), "obstáculos no treino");
+            g.startRound();
+            check(!g.obstacles.isEmpty() && g.botDifficulty == level, "opções mantidas entre rounds");
+            g.obstaclesEnabled = false;
+            g.startRound();
+            check(g.obstacles.isEmpty(), "treino sem obstáculos");
+            ((java.util.Random)random.get(g)).setSeed(1234);
+            Game.Robot human = g.robots[0], bot = g.robots[1];
+            human.x = 800; human.y = 450;
+            bot.x = 600; bot.y = 450;
+            human.vx = 100;
+            for (int i = 0; i < 1000; i++) {
+                bot.aiThink = 0; bot.wantP1 = bot.wantP2 = false;
+                ai.invoke(g, bot, .016f);
+                int n = level.ordinal();
+                reaction[n] += bot.aiThink;
+                movement[n] += (float)Math.hypot(bot.jx, bot.jy);
+                if (bot.wantP1) firstPower[n]++;
+                if (bot.wantP2) secondPower[n]++;
+            }
+        }
+        check(reaction[0] > reaction[1] && reaction[1] > reaction[2], "tempo de reação da IA");
+        check(movement[0] < movement[1] && Math.abs(movement[1] - movement[2]) < .01f, "movimento fácil");
+        check(firstPower[0] < firstPower[1] && firstPower[1] < firstPower[2], "frequência do poder 1");
+        check(secondPower[0] < secondPower[1] && secondPower[1] < secondPower[2], "frequência do poder 2");
+        Game.BotDifficulty medium = Game.BotDifficulty.MEDIUM;
+        check(medium.thinkMin == .25f && medium.thinkVariation == .3f && medium.aimError == 130f
+            && medium.prediction == .35f && medium.power1Chance == .75f && medium.power2Chance == .6f
+            && medium.movement == 1f, "mesma dificuldade da v1.8");
+    }
+
     private void testUdp() throws Exception {
         Net client = new Net(new Game(), this, this, new Score());
         try (DatagramSocket server = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"))) {
@@ -180,6 +228,7 @@ public class Regression implements Net.Listener {
         synchronized (tests) { tests.testHost(); }
         testMatch();
         testArena();
+        testTrainingDifficulty();
         tests.testUdp();
         System.out.println("OK - regras, pontuação, preparação, rede e UDP local");
     }

@@ -6,8 +6,8 @@ import java.util.Random;
 
 /** Simulação autoritativa do S.M.A.S.H. (roda no host; no treino, no próprio aparelho). */
 public class Game {
-    public static final String VERSION = "1.8";
-    public static final int VERSION_CODE = 9;
+    public static final String VERSION = "1.9";
+    public static final int VERSION_CODE = 10;
     public static final float ARENA_W = 1600f, ARENA_H = 1000f, WALL = 52f;
     public static final int MAX_PLAYERS = 4;
 
@@ -113,6 +113,24 @@ public class Game {
     public int roundWinner = -1;   // -1 empate/nenhum
     public int champion = -1;
     public boolean training = false;
+    /** A dificuldade só altera a tomada de decisão da IA no treino.
+     *  MÉDIO preserva exatamente os parâmetros da versão 1.8. */
+    public enum BotDifficulty {
+        EASY("FÁCIL", .55f, .35f, 260f, .12f, .35f, .28f, .72f),
+        MEDIUM("MÉDIO", .25f, .3f, 130f, .35f, .75f, .6f, 1f),
+        HARD("DIFÍCIL", .12f, .12f, 55f, .5f, .95f, .85f, 1f);
+
+        public final String label;
+        final float thinkMin, thinkVariation, aimError, prediction, power1Chance, power2Chance, movement;
+        BotDifficulty(String label, float thinkMin, float thinkVariation, float aimError,
+                      float prediction, float power1Chance, float power2Chance, float movement) {
+            this.label = label; this.thinkMin = thinkMin; this.thinkVariation = thinkVariation;
+            this.aimError = aimError; this.prediction = prediction;
+            this.power1Chance = power1Chance; this.power2Chance = power2Chance;
+            this.movement = movement;
+        }
+    }
+    public BotDifficulty botDifficulty = BotDifficulty.MEDIUM;
     /** ID único da partida LAN atual (gerado pelo host ao iniciar; revanche
      *  gera outro). Vazio fora de partida multiplayer. Serve para a
      *  pontuação somar uma única vez por partida. */
@@ -705,6 +723,7 @@ public class Game {
     }
 
     private void aiControl(Robot r, float dt) {
+        BotDifficulty difficulty = training ? botDifficulty : BotDifficulty.MEDIUM;
         r.aiThink -= dt;
         int target = nearestEnemy(r);
         if (target < 0) { r.jx = 0; r.jy = 0; return; }
@@ -712,18 +731,18 @@ public class Game {
         float dx = t.x - r.x, dy = t.y - r.y;
         float dist = (float) Math.hypot(dx, dy);
         if (r.aiThink <= 0) {
-            r.aiThink = 0.25f + rnd.nextFloat() * 0.3f;
+            r.aiThink = difficulty.thinkMin + rnd.nextFloat() * difficulty.thinkVariation;
             // mira com erro e desvia as vezes; foge de minas proximas
-            float err = (rnd.nextFloat() - 0.5f) * 130f;
-            r.aiTx = t.x + t.vx * 0.35f + err;
-            r.aiTy = t.y + t.vy * 0.35f + err;
+            float err = (rnd.nextFloat() - 0.5f) * difficulty.aimError;
+            r.aiTx = t.x + t.vx * difficulty.prediction + err;
+            r.aiTy = t.y + t.vy * difficulty.prediction + err;
             for (Mine m : mines) {
                 if (m.owner != r.slot && Math.hypot(m.x - r.x, m.y - r.y) < 150f) {
                     r.aiTx = r.x + (r.x - m.x) * 2f; r.aiTy = r.y + (r.y - m.y) * 2f;
                 }
             }
             // poderes conforme distancia
-            if (r.cd1 <= 0 && rnd.nextFloat() < 0.75f) {
+            if (r.cd1 <= 0 && rnd.nextFloat() < difficulty.power1Chance) {
                 boolean use = false;
                 switch (r.type) {
                     case 0: use = dist < 240f; break;
@@ -733,7 +752,7 @@ public class Game {
                 }
                 if (use) r.wantP1 = true;
             }
-            if (r.cd2 <= 0 && rnd.nextFloat() < 0.6f) {
+            if (r.cd2 <= 0 && rnd.nextFloat() < difficulty.power2Chance) {
                 boolean use = false;
                 switch (r.type) {
                     case 0: use = dist > 300f && dist < 650f; break;
@@ -746,7 +765,7 @@ public class Game {
         }
         float mx = r.aiTx - r.x, my = r.aiTy - r.y;
         float m = (float) Math.hypot(mx, my);
-        if (m > 10f) { r.jx = mx / m; r.jy = my / m; }
+        if (m > 10f) { r.jx = mx / m * difficulty.movement; r.jy = my / m * difficulty.movement; }
         // nao encosta na parede de proposito
         if (r.x < WALL + 130 && r.jx < 0) r.jx = 0.3f;
         if (r.x > ARENA_W - WALL - 130 && r.jx > 0) r.jx = -0.3f;

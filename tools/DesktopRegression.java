@@ -84,11 +84,32 @@ public class DesktopRegression {
             render(null);
             click(.5,.73,1);
             render("treino");
+            check(get("trainDifficulty") == Game.BotDifficulty.MEDIUM, "médio padrão");
+            click(.07,.665,1);
+            click(.72,.665,1);
+            click(.365,.765,1);
+            render("treino-facil");
+            check(get("trainDifficulty") == Game.BotDifficulty.EASY, "selecionar fácil");
+            click(.859,.765,1);
+            render("treino-dificil");
             click(.375,.35,1);
             render(null);
             click(.5,.905,1);
             Game game=(Game)get("game");
             check(game.training && game.robots[0].type==1,"treino com martelo");
+            check(game.playerCount()==3 && game.botDifficulty==Game.BotDifficulty.HARD
+                && game.obstaclesEnabled && !game.obstacles.isEmpty(),"opções aplicadas ao treino");
+            var rematch = MainActivity.class.getDeclaredMethod("rematchToLobby");
+            rematch.setAccessible(true);
+            rematch.invoke(app);
+            render(null);
+            check(get("trainDifficulty") == Game.BotDifficulty.HARD && (boolean)get("trainObstacles"), "revanche mantém opções");
+            click(.72,.665,1);
+            click(.612,.765,1);
+            render(null);
+            click(.5,.905,1);
+            game=(Game)get("game");
+            check(game.botDifficulty==Game.BotDifficulty.MEDIUM && game.obstacles.isEmpty(), "opções alteradas na revanche");
             render(null);
         }
         app.resumeGame();

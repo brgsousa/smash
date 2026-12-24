@@ -4,11 +4,11 @@ Combate de robôs com visão de cima para Android 7.0 ou superior e Windows 10/1
 Treine contra a IA ou jogue com 2 a 4 pessoas na mesma rede local. Todos os dispositivos
 precisam usar a **mesma versão** do jogo.
 
-**Versão 1.8** · `versionCode 9` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+**Versão 1.9** · `versionCode 10` · `com.bruno.smash` · minSdk 24 · targetSdk 34
 
 ## Jogar no Windows
 
-Extraia **smash-v1.8-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
+Extraia **smash-v1.9-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
 Mantenha `smash.jar` e `runtime` junto ao executável. O jogo inclui o Java,
 abre em janela redimensionável e aceita um jogador por computador.
 
@@ -40,6 +40,8 @@ PC e celular têm identidades distintas na mesma classificação.
    imediatamente com o aviso **TODOS PRONTOS!**. Caso contrário, há até 15 s
    para aceitar. Trocar de robô durante a preparação exige novo aceite.
    O host pode cancelar a preparação. Ao fim do prazo, todos entram com o robô escolhido.
+   No **treino**, escolha de 1 a 3 bots, ligue ou desligue os obstáculos e selecione
+   FÁCIL, MÉDIO (IA da v1.8, padrão) ou DIFÍCIL. As opções ficam mantidas nas revanches.
 4. **Partida** — Na melhor de 3, quem vence os dois primeiros rounds é campeão
    por **2 a 0**. Se ficar 1 a 1, a partida segue para o terceiro round.
    Se ainda não houver um líder isolado com pelo menos duas vitórias, há rounds
@@ -83,7 +85,7 @@ java -cp "$jar:build/tests" com.bruno.smash.LanRegression
 ## Como gerar o APK
 
 Instale o JDK 17 ou superior e o Android SDK com a plataforma Android 34 e
-Build Tools 34.0.0. Defina `ANDROID_HOME` com o caminho do SDK e deixe o JDK
+Build Tools 34.0.0 (com JDK 17) ou uma versão mais recente. Defina `ANDROID_HOME` com o caminho do SDK e deixe o JDK
 no `PATH` ou defina `JAVA_HOME`. Instale também o utilitário `zip`.
 
 No Linux, execute na raiz do projeto
@@ -92,7 +94,13 @@ No Linux, execute na raiz do projeto
 bash ./build-manual.sh
 ```
 
-O script verifica a assinatura de depuração e gera apenas `smash-v1.8.apk`
+Com JDK 21, se o D8 do Build Tools 34 falhar, use o Build Tools 36.1.0:
+
+```bash
+ANDROID_BUILD_TOOLS_VERSION=36.1.0 bash ./build-manual.sh
+```
+
+O script verifica a assinatura de depuração e gera apenas `smash-v1.9.apk`
 na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
 
 **Para manter o nickname e a pontuação**, atualize o jogo por cima da instalação
@@ -146,6 +154,13 @@ de Canvas usadas pelas telas compartilhadas. O lançador nativo fica em `desktop
 - O script de build confere as ferramentas antes de limpar a pasta de trabalho e verifica a assinatura antes de substituir o APK.
 
 ## Histórico de versões
+
+- **v1.9** (versionCode 10, 23/12/2026) — Treino com obstáculos opcionais
+  e IA em três níveis: fácil reage mais devagar, movimenta-se mais lentamente
+  e erra mais; médio mantém a IA anterior; difícil reage mais rápido,
+  antecipa melhor o movimento e usa poderes com mais frequência. Vida, dano
+  e recarga dos robôs não mudam. Os APKs e ZIPs finais do Windows na raiz
+  podem ser adicionados ao Git, sem incluir pastas intermediárias de build.
 
 - **v1.8** (versionCode 9, 22/12/2026) — A partida termina em dois rounds
   quando o mesmo jogador vence os dois, tanto no treino quanto na LAN.
