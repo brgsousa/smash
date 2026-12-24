@@ -450,7 +450,7 @@ public class Net {
               .append(fmt(r.hp)).append(",").append(fmt(r.maxHp)).append(",").append(r.alive ? 1 : 0).append(",")
               .append(fmt(r.cd1)).append(",").append(fmt(r.cd2)).append(",")
               .append(r.shieldTime > 0 ? 1 : 0).append(",").append(r.stunTime > 0 ? 1 : 0).append(",")
-              .append(r.sawTime > 0 ? 1 : 0);
+              .append(r.sawTime > 0 ? 1 : 0).append(",").append(Math.round(r.hammerAge*1000));
         }
         sb.append("|");
         first = true;
@@ -688,6 +688,7 @@ public class Net {
                 r.shieldTime = c[10].equals("1") ? 1f : 0f;
                 r.stunTime = c[11].equals("1") ? 1f : 0f;
                 r.sawTime = c[12].equals("1") ? 1f : 0f;
+                r.hammerAge = c.length > 13 ? parseInt(c[13])/1000f : -1f;
             }
         }
         for (int i = 0; i < Game.MAX_PLAYERS; i++) if (!seen[i]) game.robots[i] = null;

@@ -19,7 +19,8 @@ public final class ArenaModels {
     private static final float[][] OBSTACLE = new float[4][];
     private static final float[][] HAMMER = new float[4][];
     private static final float[][] WRECK = new float[16][];
-    private static float[] ARENA, MINE, PROJECTILE;
+    private static float[] ARENA, PROJECTILE;
+    private static final float[][] MINES = new float[4][];
 
     public static synchronized float[] robot(int type, int slot) {
         int i = Math.max(0, Math.min(3, type)) * 4 + Math.max(0, Math.min(3, slot));
@@ -35,21 +36,23 @@ public final class ArenaModels {
         if (OBSTACLE[i] == null) OBSTACLE[i] = buildObstacle(i).array();
         return OBSTACLE[i];
     }
-    public static synchronized float[] mine() {
-        if (MINE == null) {
+    public static synchronized float[] mine(int slot) {
+        int iSlot = Math.max(0, Math.min(3, slot));
+        int team = PLAYER[iSlot];
+        if (MINES[iSlot] == null) {
             Mesh m = new Mesh();
             m.cylinder(1, 0, 2, 0, 19, 4, 12, BLACK, BLACK);
-            m.cylinder(1, 0, 6, 0, 17, 5, 12, GUNMETAL, STEEL);
-            m.cylinder(1, 0, 10, 0, 9, 4, 10, 0x752b32, AMBER);
-            m.ring(0, 0, 12.1f, 11, 14, 12, AMBER, 0, 360);
+            m.cylinder(1, 0, 6, 0, 17, 5, 12, team, mix(team, 0xffffff, .28f));
+            m.cylinder(1, 0, 10, 0, 9, 4, 10, team, mix(team, 0xffffff, .55f));
+            m.ring(0, 0, 12.1f, 11, 16, 12, team, 0, 360);
             for (int i = 0; i < 4; i++) {
                 double a = i * Math.PI / 2;
                 m.box((float)Math.cos(a)*13, 9, (float)Math.sin(a)*13,
                     5, 2, 5, 0.5f, BLACK, SILVER);
             }
-            MINE = m.array();
+            MINES[iSlot] = m.array();
         }
-        return MINE;
+        return MINES[iSlot];
     }
     public static synchronized float[] projectile() {
         if (PROJECTILE == null) {
@@ -68,7 +71,7 @@ public final class ArenaModels {
         int i = Math.max(0, Math.min(3, slot));
         if (HAMMER[i] == null) {
             Mesh m = new Mesh();
-            hammerArm(m, PLAYER[i], 84);
+            hammerArm(m, PLAYER[i], 105);
             HAMMER[i] = m.array();
         }
         return HAMMER[i];
@@ -174,11 +177,8 @@ public final class ArenaModels {
                 29, 43, 7, dusk, lighter);
             m.cylinder(1, 1, 44, 0, 17, 8, 14, GUNMETAL, SILVER);
             m.cylinder(1, 1, 49, 0, 11, 5, 12, BLACK, AMBER);
-            // Parked arm points aft/side so the base robot remains compact;
-            // animated extended arm is a separate mesh.
-            m.box(-17, 45, 2, 30, 9, 9, 2, GUNMETAL, STEEL);
-            m.box(-31, 43, 2, 13, 15, 33, 3, BLACK, team);
-            m.box(-31, 51, 2, 9, 2, 28, .6f, DARK, SILVER);
+            // Pivot stays on the body; the arm is separately pitched in the renderer.
+            m.cylinder(2, 0, 48, 0, 9, 24, 12, GUNMETAL, SILVER);
             m.box(25, 39, 0, 9, 6, 21, 2, BLACK, AMBER);
         } else if (type == 2) {
             m.profile(new float[][] {{-18,-21},{19,-23},{29,-8},{29,8},{19,23},{-18,21}},
@@ -215,14 +215,14 @@ public final class ArenaModels {
         return m;
     }
 
+    // Local origin is the hinge. Positive pitch lifts the head in Y.
     private static void hammerArm(Mesh m, int team, float length) {
-        m.cylinder(1, 0, 42, 0, 14, 9, 12, GUNMETAL, SILVER);
-        m.box(length*.5f, 44, 0, length, 10, 11, 2, BLACK, SILVER);
-        m.box(length*.55f, 50, 0, length*.73f, 3, 5, .7f, STEEL, AMBER);
-        m.box(length, 43, 0, 24, 21, 54, 5, DARK, team);
-        m.box(length, 55, 0, 16, 4, 44, 2, GUNMETAL, SILVER);
-        for (int s : new int[]{-1,1})
-            m.box(length, 44, s*25, 18, 17, 5, 1, BLACK, AMBER);
+        m.box(length*.5f, 0, 0, length, 10, 12, 2, BLACK, SILVER);
+        m.box(length*.55f, 6, 0, length*.73f, 3, 6, .7f, STEEL, AMBER);
+        m.box(length, 0, 0, 25, 23, 58, 5, DARK, team);
+        m.box(length, 12, 0, 18, 4, 47, 2, GUNMETAL, SILVER);
+        for (int side : new int[]{-1,1})
+            m.box(length, 0, side*27, 20, 17, 6, 1, BLACK, team);
     }
 
     private static Mesh buildObstacle(int type) {

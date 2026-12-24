@@ -85,12 +85,17 @@ public class DesktopRegression {
             click(.5,.73,1);
             render("treino");
             check(get("trainDifficulty") == Game.BotDifficulty.MEDIUM, "médio padrão");
-            click(.07,.665,1);
+            check((boolean)get("trainObstacles"), "obstáculos ativos na entrada do treino");
+            click(.075,.661,1);
             click(.72,.665,1);
-            click(.365,.765,1);
+            check(!(boolean)get("trainObstacles") && get("trainDifficulty") == Game.BotDifficulty.MEDIUM,
+                "interruptor separado da dificuldade");
+            click(.39,.765,1);
             render("treino-facil");
-            check(get("trainDifficulty") == Game.BotDifficulty.EASY, "selecionar fácil");
-            click(.859,.765,1);
+            check(get("trainDifficulty") == Game.BotDifficulty.EASY && !(boolean)get("trainObstacles"),
+                "selecionar fácil sem alterar obstáculos");
+            click(.72,.665,1);
+            click(.844,.765,1);
             render("treino-dificil");
             click(.375,.35,1);
             render(null);
@@ -105,7 +110,7 @@ public class DesktopRegression {
             render(null);
             check(get("trainDifficulty") == Game.BotDifficulty.HARD && (boolean)get("trainObstacles"), "revanche mantém opções");
             click(.72,.665,1);
-            click(.612,.765,1);
+            click(.6165,.765,1);
             render(null);
             click(.5,.905,1);
             game=(Game)get("game");
@@ -162,6 +167,10 @@ public class DesktopRegression {
             check((boolean)get("pressP1") && (boolean)get("pressP2"),"K e mouse esquerdo");
             key(KeyEvent.VK_ESCAPE);
             check(get("screen").toString().equals("MENU"),"Esc");
+            render(null);
+            click(.5,.73,1);
+            render(null);
+            check((boolean)get("trainObstacles"), "nova sessão restaura obstáculos ativos");
         }
         app.closeGame();
     }

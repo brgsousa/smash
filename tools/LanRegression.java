@@ -55,12 +55,14 @@ public class LanRegression extends Regression {
                     if (x.x!=y.x || x.y!=y.y || x.type!=y.type) throw new AssertionError("obstáculo");
                 }
                 a.obstacles.clear();
+                a.robots[0].hammerAge=.263f;
                 Game.Obstacle pad = new Game.Obstacle(Game.Obstacle.FIRE,700,400);
                 pad.timer = .325f;
                 a.obstacles.add(pad);
                 host.broadcastState();
             }
             await(() -> b.obstacles.size()==1 && b.obstacles.get(0).timer==.325f,"temporizador");
+            await(() -> Math.abs(b.robots[0].hammerAge-.263f)<.001f,"estado do martelo na LAN");
             synchronized (lock) { guest.sendInput(1,0,true,false); }
             await(() -> host.allClientsEntered() && a.robots[1].jx==1 && a.robots[1].wantP1,"controle");
             synchronized (lock) {

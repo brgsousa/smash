@@ -33,11 +33,13 @@ final class ArenaGL extends GLSurfaceView {
     private static final String VERTEX =
         "attribute vec3 aPosition; attribute vec3 aNormal; attribute vec3 aColor;\n"+
         "uniform vec4 uCamera; uniform vec2 uResolution; uniform vec3 uOffset;\n"+
-        "uniform vec2 uRotation; uniform vec3 uScale; uniform vec4 uTint;\n"+
+        "uniform vec2 uRotation; uniform vec2 uPitch; uniform vec3 uScale; uniform vec4 uTint;\n"+
         "varying vec4 vColor;\n"+
         "void main(){ vec3 v=aPosition*uScale; float c=uRotation.x; float s=uRotation.y;\n"+
+        "float cp=uPitch.x; float sp=uPitch.y; v=vec3(cp*v.x-sp*v.y,sp*v.x+cp*v.y,v.z);\n"+
+        "vec3 pn=vec3(cp*aNormal.x-sp*aNormal.y,sp*aNormal.x+cp*aNormal.y,aNormal.z);\n"+
         "vec3 p=vec3(c*v.x-s*v.z,v.y,s*v.x+c*v.z)+uOffset;\n"+
-        "vec3 n=normalize(vec3(c*aNormal.x-s*aNormal.z,aNormal.y,s*aNormal.x+c*aNormal.z));\n"+
+        "vec3 n=normalize(vec3(c*pn.x-s*pn.z,pn.y,s*pn.x+c*pn.z));\n"+
         "vec3 light=normalize(vec3(-0.50,1.0,-0.65));\n"+
         "float diffuse=max(0.0,dot(n,light)); float ambient=0.42;\n"+
         "float spec=pow(max(0.0,dot(n,normalize(light+vec3(0.0,1.0,0.45)))),16.0)*0.11;\n"+
@@ -67,10 +69,10 @@ final class ArenaGL extends GLSurfaceView {
         volatile ArenaScene scene;
         volatile boolean ready=false;
         private int program;
-        private int pos,norm,color,camera,resolution,offset,rotation,scales,tint;
-        private Mesh stadium,shadow,mine,projectile;
+        private int pos,norm,color,camera,resolution,offset,rotation,pitch,scales,tint;
+        private Mesh stadium,shadow,projectile;
         private final Mesh[][] robots=new Mesh[4][4],wreck=new Mesh[4][4];
-        private final Mesh[] obstacles=new Mesh[4],hammers=new Mesh[4];
+        private final Mesh[] obstacles=new Mesh[4],hammers=new Mesh[4],mines=new Mesh[4];
         private int surfaceW=1,surfaceH=1;
         private boolean failed;
         @Override public void onSurfaceCreated(GL10 unused,EGLConfig config) {
@@ -79,11 +81,11 @@ final class ArenaGL extends GLSurfaceView {
                 program=link(VERTEX,FRAGMENT);
                 pos=GLES20.glGetAttribLocation(program,"aPosition");norm=GLES20.glGetAttribLocation(program,"aNormal");
                 color=GLES20.glGetAttribLocation(program,"aColor");
-                camera=u("uCamera");resolution=u("uResolution");offset=u("uOffset");rotation=u("uRotation");scales=u("uScale");tint=u("uTint");
+                camera=u("uCamera");resolution=u("uResolution");offset=u("uOffset");rotation=u("uRotation");pitch=u("uPitch");scales=u("uScale");tint=u("uTint");
                 stadium=new Mesh(ArenaModels.arena());shadow=new Mesh(disk());
-                mine=new Mesh(ArenaModels.mine()); projectile=new Mesh(ArenaModels.projectile());
+                projectile=new Mesh(ArenaModels.projectile());
                 for(int i=0;i<4;i++){
-                    obstacles[i]=new Mesh(ArenaModels.obstacle(i));hammers[i]=new Mesh(ArenaModels.hammer(i));
+                    mines[i]=new Mesh(ArenaModels.mine(i)); obstacles[i]=new Mesh(ArenaModels.obstacle(i));hammers[i]=new Mesh(ArenaModels.hammer(i));
                     for(int j=0;j<4;j++){
                         robots[i][j]=new Mesh(ArenaModels.robot(i,j));
                         wreck[i][j]=new Mesh(ArenaModels.wreck(i,j));
@@ -134,19 +136,17 @@ final class ArenaGL extends GLSurfaceView {
                 }
                 for(int i=0;i<f.mines.length;i+=4){
                     float blink=f.mines[i+3]<=0&&((int)(f.time*4)&1)==0?1.3f:1f;
-                    draw(mine,f.mines[i],f.mines[i+1],0,0,1,1,1,blink,.85f,.85f,1);
+                    int owner=Math.max(0,Math.min(3,(int)f.mines[i+2]));
+                    draw(mines[owner],f.mines[i],f.mines[i+1],0,0,1,1,1,blink,blink,blink,1);
                 }
                 for(int i=0;i<f.robots.length;i+=9){
                     float x=f.robots[i],z=f.robots[i+1],a=f.robots[i+2];
                     int type=(int)f.robots[i+3],slot=(int)f.robots[i+4];
                     float flash=f.robots[i+5]>0?1.6f:1;
                     draw(robots[type][slot],x,z,0,a,1,1,1,flash,flash,flash,1);
-                    if(type==1&&f.robots[i+8]>=0){
-                        float t=Math.min(1,f.robots[i+8]/.48f);
-                        float ext=Math.max(0,Math.min(1,Math.min(t*6,(1-t)*5)));
-                        draw(hammers[slot],x,z,0,a+.7854f+6.283185f*t*t*(3-2*t),
-                            .65f+ext*.7f,1,1,1,1,1,1);
-                    }
+                    if(type==1)
+                        drawPitched(hammers[slot],x,z,48,a,Game.hammerPitch(f.robots[i+8]),
+                            1,1,1,flash,flash,flash,1);
                 }
                 for(int i=0;i<f.shots.length;i+=4)
                     draw(projectile,f.shots[i],f.shots[i+1],12,f.shots[i+2],1,1,1,1,1,1,1);
@@ -155,7 +155,12 @@ final class ArenaGL extends GLSurfaceView {
         }
         private void draw(Mesh m,float x,float z,float y,float angle,float sx,float sy,float sz,
                           float r,float g,float b,float a){
+            drawPitched(m,x,z,y,angle,0,sx,sy,sz,r,g,b,a);
+        }
+        private void drawPitched(Mesh m,float x,float z,float y,float angle,float p,float sx,float sy,float sz,
+                                  float r,float g,float b,float a){
             GLES20.glUniform3f(offset,x,y,z);
+            GLES20.glUniform2f(pitch,(float)Math.cos(p),(float)Math.sin(p));
             GLES20.glUniform2f(rotation,(float)Math.cos(angle),(float)Math.sin(angle));
             GLES20.glUniform3f(scales,sx,sy,sz);GLES20.glUniform4f(tint,r,g,b,a);
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,m.vbo);

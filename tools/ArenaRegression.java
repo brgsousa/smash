@@ -24,11 +24,11 @@ public class ArenaRegression {
                 check(ArenaModels.robot(t,slot)==ArenaModels.robot(t,slot),"cache");
             }
         }
-        mesh(ArenaModels.mine(),500,"mina");
+        for(int slot=0;slot<4;slot++) mesh(ArenaModels.mine(slot),500,"mina");
         mesh(ArenaModels.projectile(),400,"projétil");
         Game g=new Game();g.training=true;g.obstaclesEnabled=true;
         g.addPlayer("A",0,false);g.addPlayer("B",1,true);g.startMatch();
-        ArenaScene f=new ArenaScene(g,1280,720,.7f,80,10,0,new float[]{-1,-1,-1,-1},new float[0]);
+        ArenaScene f=new ArenaScene(g,1280,720,.7f,80,10,0,new float[0]);
         check(f.robots.length==18&&f.obstacles.length>=4,"snapshot");
         float x=f.robots[0];g.robots[0].rx+=100;
         check(f.robots[0]==x,"render não lê estado mutável");
