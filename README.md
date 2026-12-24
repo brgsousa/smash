@@ -88,7 +88,7 @@ Instale o JDK 17 ou superior e o Android SDK com a plataforma Android 34 e
 Build Tools 34.0.0 (com JDK 17) ou uma versão mais recente. Defina `ANDROID_HOME` com o caminho do SDK e deixe o JDK
 no `PATH` ou defina `JAVA_HOME`. Instale também o utilitário `zip`.
 
-No Linux, execute na raiz do projeto
+No Linux, configure primeiro a chave oficial conforme abaixo e execute na raiz do projeto
 
 ```bash
 bash ./build-manual.sh
@@ -114,7 +114,7 @@ com ela. Uma atualização exige o mesmo ID do aplicativo e assinatura compatív
 O script aceita estes parâmetros, sem salvar senhas no repositório:
 
 ```bash
-export SMASH_KEYSTORE="$HOME/chaves/smash.p12"
+export SMASH_KEYSTORE="$HOME/chaves/smash-signing-key.p12"
 export SMASH_KEY_ALIAS=smash
 read -rs -p "Senha da keystore: " SMASH_STORE_PASS; echo
 export SMASH_STORE_PASS
@@ -122,10 +122,34 @@ ANDROID_BUILD_TOOLS_VERSION=36.1.0 bash ./build-manual.sh
 unset SMASH_STORE_PASS SMASH_KEY_PASS
 ```
 
-Se a chave interna tiver outra senha, configure também `SMASH_KEY_PASS`. Sem
-`SMASH_KEYSTORE`, o build usa a chave de depuração local. O arquivo de chave
-e as senhas **nunca** devem entrar no repositório nem no release. O APK final pode
-ser anexado à página de Releases do GitHub, sem executar GitHub Actions.
+Se a chave interna tiver outra senha, configure também `SMASH_KEY_PASS`.
+Por padrão, o script procura `$HOME/chaves/smash-signing-key.p12` e solicita
+a senha interativamente se ela não estiver definida. Use
+`bash ./build-manual.sh --check-key` para verificar a chave sem compilar.
+A impressão digital do certificado deve ser a mesma da versão oficial 2.0.
+Uma chave ausente, errada ou um certificado divergente interrompe o build:
+nenhuma chave nova será gerada para um APK de distribuição.
+
+Para testes intencionais sem a chave oficial, `SMASH_DEBUG_BUILD=1 bash ./build-manual.sh`
+gera um APK separado com sufixo `-debug`. Não publique esse arquivo nem tente
+instalá-lo por cima de um release assinado com outra chave.
+
+O arquivo da chave e as senhas **nunca** devem entrar no código-fonte, no
+release ou nos artefatos. Guarde uma cópia privada da keystore; o GitHub
+não permite recuperar o valor de um Actions Secret pela API.
+
+## Build Android pelo GitHub Actions
+
+No repositório, abra **Actions → Android - APK assinado → Run workflow**,
+escolha a branch `main` e execute. O workflow é somente manual, para não
+consumir minutos a cada push. Ele usa os Actions Secrets `SMASH_KEYSTORE_B64`
+e `SMASH_STORE_PASS`, assina com a mesma chave oficial e valida o certificado
+antes de disponibilizar o APK em **Artifacts** (retenção de 7 dias).
+
+Para publicar uma nova versão em **Releases**, marque `publish_release`.
+O APK é compilado uma só vez, verificado e publicado com a tag da versão do
+código, sem substituir releases anteriores. A versão deve ser nova.
+O APK compilado localmente com a mesma chave tem a mesma identidade de assinatura.
 
 ## Gráficos 3D
 
