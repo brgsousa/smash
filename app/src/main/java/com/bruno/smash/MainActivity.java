@@ -556,16 +556,12 @@ public class MainActivity extends Platform implements Net.Listener {
                     try { Thread.sleep(50); } catch (InterruptedException ignored) {}
                 }
                 try {
-                    if (DESKTOP) {
-                        // Desconte o tempo da simulação e da espera por stateLock.
-                        // Se atrasar, retome daqui sem acumular quadros pendentes.
-                        nextFrame += 1_000_000_000L / 60;
-                        long now = System.nanoTime();
-                        long remaining = nextFrame - now;
-                        if (remaining > 0)
-                            Thread.sleep(remaining / 1_000_000, (int)(remaining % 1_000_000));
-                        else nextFrame = now;
-                    } else Thread.sleep(16);
+                    // Meta de 60 FPS, descontando simulação e desenho. Sem acumular atraso.
+                    nextFrame += 1_000_000_000L / 60;
+                    long now = System.nanoTime(), remaining = nextFrame - now;
+                    if (remaining > 0)
+                        Thread.sleep(remaining / 1_000_000, (int)(remaining % 1_000_000));
+                    else nextFrame = now;
                 } catch (InterruptedException ignored) {}
             }
         }, "smash-loop");
@@ -621,7 +617,11 @@ public class MainActivity extends Platform implements Net.Listener {
     private class GameView extends Surface {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        // Separate menu font so HUD/combat typography and its sizing remain unchanged.
+        private final Paint uiBody = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Bitmap[] sprites = new Bitmap[16];
+        private final Bitmap[] previews = new Bitmap[16];
+        private long fpsSince=0; private int fpsFrames=0, fpsDisplay=0;
         private Bitmap arenaBmp, menuBmp;
         private final List<RectF> btnRects = new ArrayList<>();
         private final List<String> btnIds = new ArrayList<>();
@@ -665,12 +665,14 @@ public class MainActivity extends Platform implements Net.Listener {
             for (int t = 0; t < 4; t++)
                 for (int c = 0; c < 4; c++) {
                     sprites[t * 4 + c] = image("robot_t" + t + "_c" + c);
+                    previews[t * 4 + c] = image("robot_preview_t" + t + "_c" + c);
                 }
             for (int i = 0; i < hammerBases.length; i++)
                 hammerBases[i] = image("hammer_base_" + i);
             arenaBmp = image("arena_floor");
             menuBmp = image("menu_bg");
             textPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+            uiBody.setTypeface(Typeface.create(Typeface.SANS_SERIF, 0));
         }
 
         void consumeEvents(boolean force) {
@@ -897,23 +899,81 @@ public class MainActivity extends Platform implements Net.Listener {
             }
         }
 
-        private void bgImage(Canvas c, Bitmap bmp, int w, int h) {
-            if (bmp != null) c.drawBitmap(bmp, null, new RectF(0, 0, w, h), paint);
-            else c.drawColor(0xFF10131C);
+        // Solid-color, high-contrast industrial interface. All primitives are supported
+        // by the shared Android / Java2D / Core Graphics adapters.
+        private static final int UI_INK = 0xFFEAF5F5, UI_MUTED = 0xFF93AFB8;
+        private static final int UI_TEAL = 0xFF61E4D3, UI_ORANGE = 0xFFFF8A53;
+        private static final int UI_PANEL = 0xEC10212B, UI_EDGE = 0xFF35535D;
+
+        private void uiRect(Canvas c, float x, float y, float r, float b, int color) {
+            paint.setShader(null); paint.setStyle(Paint.Style.FILL); paint.setColor(color);
+            c.drawRect(x,y,r,b,paint);
         }
 
-        private void title(Canvas c, int w, int h, float y) {
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setTextSize(h * 0.17f);
-            textPaint.setColor(0xFF000000);
-            c.drawText("S.M.A.S.H.", w / 2f + 5, y + 6, textPaint);
-            textPaint.setShader(new LinearGradient(0, y - h * 0.15f, 0, y,
-                0xFFFFE259, 0xFFFF7518, Shader.TileMode.CLAMP));
-            c.drawText("S.M.A.S.H.", w / 2f, y, textPaint);
-            textPaint.setShader(null);
-            textPaint.setTextSize(h * 0.038f);
-            textPaint.setColor(0xFFDDE6F2);
-            c.drawText("BRIGA DE ROBÔS NA ARENA  •  MULTIPLAYER NA REDE LOCAL", w / 2f, y + h * 0.055f, textPaint);
+        private void uiLine(Canvas c, float x, float y, float a, float b, float width, int color) {
+            paint.setShader(null); paint.setStyle(Paint.Style.FILL); paint.setStrokeWidth(width);
+            paint.setColor(color); c.drawLine(x,y,a,b,paint);
+        }
+
+        private void uiPanel(Canvas c, RectF r, float radius, float width, int fill, int edge) {
+            paint.setShader(null); paint.setStyle(Paint.Style.FILL); paint.setColor(fill);
+            c.drawRoundRect(r,radius,radius,paint);
+            if ((edge >>> 24) != 0) {
+                paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(width); paint.setColor(edge);
+                c.drawRoundRect(r,radius,radius,paint);
+                paint.setStyle(Paint.Style.FILL);
+            }
+        }
+
+        private String uiFit(Paint p, String value, float maxW) {
+            if (value == null || maxW <= 0) return "";
+            if (p.measureText(value) <= maxW) return value;
+            String ell = "…";
+            if (p.measureText(ell) > maxW) return "";
+            int lo = 0, hi = value.length();
+            while (lo < hi) {
+                int mid = (lo + hi + 1) / 2;
+                if (p.measureText(value.substring(0, mid) + ell) <= maxW) lo = mid;
+                else hi = mid - 1;
+            }
+            return value.substring(0,lo).trim() + ell;
+        }
+
+        private void uiLabel(Canvas c, String label, float x, float baseline, float size,
+                             float width, int color, Paint.Align align, boolean bold) {
+            Paint p = bold ? textPaint : uiBody;
+            p.setShader(null); p.setTextSize(size); p.setTextAlign(align); p.setColor(color);
+            float trial=size;
+            while (trial>size*.83f && label!=null && p.measureText(label)>width) {
+                trial*=.94f; p.setTextSize(trial);
+            }
+            c.drawText(uiFit(p,label,width),x,baseline,p);
+        }
+
+        /** Minimal background with faint texture, technical grid and edge markers. */
+        private void menuBackground(Canvas c, int w, int h) {
+            paint.setShader(null); paint.setStyle(Paint.Style.FILL); paint.setColor(0xFFFFFFFF);
+            if (menuBmp != null) c.drawBitmap(menuBmp, null, new RectF(0,0,w,h), paint);
+            else c.drawColor(0xFF07131B);
+            paint.setShader(new LinearGradient(0,0,w,h,0xF007141D,0xE30B202A,Shader.TileMode.CLAMP));
+            c.drawRect(0,0,w,h,paint); paint.setShader(null);
+            float step = Math.max(20f, h * .15f);
+            for (float x = 0; x < w; x += step) uiLine(c,x,0,x,h,1,0x102D7B8A);
+            for (float y = 0; y < h; y += step) uiLine(c,0,y,w,y,1,0x102D7B8A);
+            uiRect(c,0,0,w,h*.008f,UI_ORANGE);
+            uiRect(c,0,h*.994f,w,h,0xFF1D3E46);
+        }
+
+        private void menuHeading(Canvas c, int w, int h, String title, String detail, int accent) {
+            uiLabel(c,"S M A S H   /   ARENA",w*.027f,h*.050f,h*.028f,w*.25f,UI_TEAL,Paint.Align.LEFT,true);
+            uiLabel(c,"COMBATE MECÂNICO",w*.973f,h*.050f,h*.025f,w*.24f,UI_MUTED,Paint.Align.RIGHT,false);
+            uiLabel(c,title,w*.5f,h*.112f,h*.066f,w*.82f,accent,Paint.Align.CENTER,true);
+            uiLabel(c,detail,w*.5f,h*.155f,h*.031f,w*.93f,UI_MUTED,Paint.Align.CENTER,false);
+        }
+
+        private void uiBar(Canvas c, float x, float y, float width, float height, float fraction, int color) {
+            uiRect(c,x,y,x+width,y+height,0xFF29424D);
+            uiRect(c,x,y,x+width*Math.max(0,Math.min(1,fraction)),y+height,color);
         }
 
         /** Trunca com reticências para caber em maxW, na fonte/tamanho
@@ -967,20 +1027,38 @@ public class MainActivity extends Platform implements Net.Listener {
             RectF r = new RectF(w / 2f - tw / 2 - padX, cy - pillH / 2,
                                 w / 2f + tw / 2 + padX, cy + pillH / 2);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xD910131C);
+            paint.setColor(0xED0D2029);
             c.drawRoundRect(r, pillH / 2, pillH / 2, paint);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(2.5f);
-            paint.setColor(0xFFFFC93C);
+            paint.setColor(UI_TEAL);
             c.drawRoundRect(r, pillH / 2, pillH / 2, paint);
             paint.setStyle(Paint.Style.FILL);
             textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setColor(0xFFFFE28A);
+            textPaint.setColor(UI_INK);
             c.drawText(msg, w / 2f, cy + h * 0.011f, textPaint);
         }
 
         private void button(Canvas c, String id, String label, float cx, float cy, float bw, float bh, int color, boolean enabled) {
             RectF r = new RectF(cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2);
+            if (screen != Screen.GAME) {
+                boolean selected = color == 0xFF24744A || color == 0xFF2E8B4F && (id.equals("pronto") || id.equals("aceitar"));
+                boolean primary = id.equals("criar") || id.equals("lutar") || id.equals("iniciar")
+                    || id.equals("aceitar") || id.equals("pronto");
+                boolean caution = color == 0xFF7A3A2E;
+                int accent = selected ? UI_TEAL : primary || caution ? UI_ORANGE : UI_TEAL;
+                int fill = !enabled ? 0xE91A2A30 : primary ? (selected ? UI_TEAL : UI_ORANGE)
+                    : selected ? 0xFF20443F : 0xF0162933;
+                int edge = !enabled ? 0xFF34454B : primary || selected ? accent : UI_EDGE;
+                uiPanel(c,r,bh*.13f,Math.max(1f,bh*.022f),fill,edge);
+                int labelColor = !enabled ? 0xFF647A82 : primary ? 0xFF102129 : UI_INK;
+                if (enabled && !primary && bw > bh*1.55f) {
+                    uiRect(c,cx-bw/2+bh*.06f,cy-bh*.30f,cx-bw/2+bh*.105f,cy+bh*.30f,accent);
+                }
+                uiLabel(c,label,cx,cy+bh*.135f,bh*.37f,bw-bh*.25f,labelColor,Paint.Align.CENTER,true);
+                if (enabled) { btnRects.add(r); btnIds.add(id); }
+                return;
+            }
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(enabled ? color : 0xFF3A3F4A);
             c.drawRoundRect(r, bh * 0.28f, bh * 0.28f, paint);
@@ -1008,323 +1086,189 @@ public class MainActivity extends Platform implements Net.Listener {
         }
 
         private void drawMenu(Canvas c, int w, int h) {
-            bgImage(c, menuBmp, w, h);
-            title(c, w, h, h * 0.24f);
-            float bw = w * 0.46f, bh = h * 0.098f, cx = w / 2f;
-            button(c, "nome", "Nickname: " + playerName + "  ✎ EDITAR", cx, h * 0.385f, bw, bh * 0.82f, 0xFF2A4A7F, true);
-            button(c, "criar", "CRIAR PARTIDA (ser o host)", cx, h * 0.500f, bw, bh, 0xFFC22E2E, true);
-            button(c, "procurar", "PROCURAR PARTIDAS NA REDE", cx, h * 0.615f, bw, bh, 0xFF1E6FB8, true);
-            button(c, "treino", "TREINO CONTRA ROBÔS IA (solo)", cx, h * 0.730f, bw, bh, 0xFF2E8B4F, true);
-            button(c, "pontuacao", "PONTUAÇÃO  ★ " + score.winsOf(myId), cx, h * 0.845f, bw, bh, 0xFF8A6D1F, true);
-            button(c, "mudo", audio.muted ? "SOM: DESLIGADO" : "SOM: LIGADO", w * 0.115f, h * 0.93f, w * 0.20f, bh * 0.72f, 0xFF444B5A, true);
-            textPaint.setTextAlign(Paint.Align.RIGHT);
-            textPaint.setTextSize(h * 0.032f);
-            textPaint.setColor(0xFFB9C4D6);
-            c.drawText("v" + Game.VERSION + "  •  IP: " + displayedIp() + "  •  todos na mesma Wi-Fi e mesma versão",
-                w * 0.985f, h * 0.955f, textPaint);
-            // robos decorativos
-            for (int t = 0; t < 4; t++) {
-                Bitmap s = sprites[t * 4 + t];
-                if (s == null) continue;
-                float size = h * 0.30f;
-                float x = w * (0.10f + t * 0.0f) ;
-                float rx = (t < 2) ? w * 0.045f : w * 0.955f - size;
-                float ry = (t % 2 == 0) ? h * 0.30f : h * 0.62f;
+            menuBackground(c,w,h);
+            float x = w*.035f;
+            uiRect(c,x,h*.048f,x+w*.075f,h*.059f,UI_TEAL);
+            uiLabel(c,"S M A S H   /   SISTEMA DE ARENA",x,h*.105f,h*.029f,w*.405f,UI_MUTED,Paint.Align.LEFT,true);
+            uiLabel(c,"SMASH",x,h*.258f,Math.min(h*.185f,w*.102f),w*.425f,UI_INK,Paint.Align.LEFT,true);
+            uiLabel(c,"COMBATE MECÂNICO",x,h*.308f,h*.041f,w*.405f,UI_ORANGE,Paint.Align.LEFT,true);
+            // Hero bay: large portrait of the selected robot framed like a launch gantry.
+            RectF bay = new RectF(x,h*.344f,w*.442f,h*.887f);
+            uiPanel(c,bay,h*.020f,h*.0028f,UI_PANEL,UI_EDGE);
+            uiLabel(c,"01    //    HANGAR",x+w*.022f,h*.393f,h*.025f,w*.33f,UI_TEAL,Paint.Align.LEFT,true);
+            float cx = w*.2385f, cy = h*.600f, rad = Math.min(w*.155f,h*.196f);
+            paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(h*.002f);
+            paint.setColor(0x8034525C); c.drawCircle(cx,cy,rad,paint); c.drawCircle(cx,cy,rad*.77f,paint);
+            paint.setColor(0xC756AFAF);
+            c.drawArc(cx-rad,cy-rad,cx+rad,cy+rad,25,73,false,paint);
+            c.drawArc(cx-rad,cy-rad,cx+rad,cy+rad,205,73,false,paint);
+            paint.setStyle(Paint.Style.FILL);
+            Bitmap model = previews[Game.clampType(myType)*4 + Game.clampType(myType)];
+            if (model != null) {
+                float size = Math.min(w*.35f,h*.437f);
+                paint.setColor(0xFFFFFFFF);
                 c.save();
-                c.rotate((float) Math.sin(timeSec * 1.4 + t) * 7f, rx + size / 2, ry + size / 2);
-                c.drawBitmap(s, null, new RectF(rx, ry, rx + size, ry + size), paint);
+                c.rotate((float)Math.sin(timeSec*.85f)*3f,cx,cy);
+                c.drawBitmap(model,null,new RectF(cx-size/2,cy-size/2,cx+size/2,cy+size/2),paint);
                 c.restore();
             }
+            uiLabel(c,Game.TYPE_NAMES[myType],x+w*.022f,h*.820f,h*.041f,w*.36f,UI_INK,Paint.Align.LEFT,true);
+            uiLabel(c,"CHASSI ATIVO  /  PRONTO PARA COMBATE",x+w*.022f,h*.861f,h*.022f,w*.36f,UI_MUTED,Paint.Align.LEFT,false);
+
+            float rx = w*.482f, mid = w*.725f, bw = w*.47f, bh = h*.095f;
+            uiLabel(c,"02    //    CENTRAL DE COMANDO",rx,h*.105f,h*.029f,w*.47f,UI_TEAL,Paint.Align.LEFT,true);
+            uiLabel(c,"Entre na arena",rx,h*.206f,h*.076f,w*.47f,UI_INK,Paint.Align.LEFT,true);
+            uiLabel(c,"Escolha o modo de combate para iniciar.",rx,h*.259f,h*.032f,w*.47f,UI_MUTED,Paint.Align.LEFT,false);
+            uiLine(c,rx,h*.295f,w*.96f,h*.295f,h*.002f,UI_EDGE);
+            button(c,"nome","OPERADOR  /  "+playerName+"  ✎",mid,h*.385f,bw,bh*.82f,0xFF2A4A7F,true);
+            button(c,"criar","CRIAR PARTIDA  ›",mid,h*.500f,bw,bh,0xFFC22E2E,true);
+            button(c,"procurar","ENTRAR EM PARTIDA NA REDE",mid,h*.615f,bw,bh,0xFF1E6FB8,true);
+            button(c,"treino","TREINO CONTRA IA",mid,h*.730f,bw,bh,0xFF2E8B4F,true);
+            button(c,"pontuacao","RANKING  /  "+score.winsOf(myId)+" VITÓRIAS",mid,h*.845f,bw,bh,0xFF8A6D1F,true);
+            button(c,"mudo",audio.muted ? "SOM: OFF" : "SOM: ON",w*.115f,h*.951f,w*.20f,bh*.65f,0xFF444B5A,true);
+            uiLabel(c,"v"+Game.VERSION+"  /  IP "+displayedIp()+"   •   MESMA WI-FI E VERSÃO",w*.963f,h*.965f,h*.027f,w*.70f,UI_MUTED,Paint.Align.RIGHT,false);
         }
 
         private void drawScore(Canvas c, int w, int h) {
-            bgImage(c, menuBmp, w, h);
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setTextSize(h * 0.075f);
-            textPaint.setColor(0xFFFFE259);
-            c.drawText("PONTUAÇÃO", w / 2f, h * 0.125f, textPaint);
-            textPaint.setTextSize(h * 0.031f);
-            textPaint.setColor(0xFFDDE6F2);
-            c.drawText("Partidas vencidas no multiplayer com pessoas (campeão do melhor de 3 = +1 ponto).",
-                w / 2f, h * 0.172f, textPaint);
-            c.drawText("Treino contra robôs IA não conta. A tabela é sincronizada nas partidas em rede.",
-                w / 2f, h * 0.210f, textPaint);
-
+            menuBackground(c,w,h);
+            menuHeading(c,w,h,"RANKING","Apenas vitórias no multiplayer com pessoas valem pontos.",UI_INK);
             List<Score.Entry> table = score.sorted();
-            float rowH = h * 0.058f;
-            float top = h * 0.245f;
-            float left = w * 0.28f, right = w * 0.72f;
-            int maxRows = 9;
-            int myPos = -1;
-            for (int i = 0; i < table.size(); i++)
-                if (table.get(i).id.equals(myId)) { myPos = i; break; }
-            for (int i = 0; i < table.size() && i < maxRows; i++) {
-                Score.Entry e = table.get(i);
-                boolean mine = e.id.equals(myId);
-                float y = top + i * rowH;
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(mine ? 0xCC8A6D1F : 0xB310131C);
-                c.drawRoundRect(new RectF(left, y, right, y + rowH * 0.86f), 12, 12, paint);
-                if (mine) {
-                    paint.setStyle(Paint.Style.STROKE);
-                    paint.setStrokeWidth(3.5f);
-                    paint.setColor(0xFFFFC93C);
-                    c.drawRoundRect(new RectF(left, y, right, y + rowH * 0.86f), 12, 12, paint);
-                    paint.setStyle(Paint.Style.FILL);
-                }
-                textPaint.setTextSize(h * 0.036f);
-                textPaint.setColor(0xFFFFE259);
-                textPaint.setTextAlign(Paint.Align.LEFT);
-                c.drawText((i + 1) + "º", left + w * 0.025f, y + rowH * 0.62f, textPaint);
-                textPaint.setColor(0xFFFFFFFF);
-                // nickname truncado para não invadir o ★ vitórias (v1.5)
-                String winsTxt = "★ " + e.wins;
-                float nickAvail = (right - w * 0.025f - textPaint.measureText(winsTxt) - w * 0.02f)
-                    - (left + w * 0.085f);
-                String nickTxt = mine
-                    ? fitText(e.nick, nickAvail - textPaint.measureText("  (você)")) + "  (você)"
-                    : fitText(e.nick, nickAvail);
-                c.drawText(nickTxt, left + w * 0.085f, y + rowH * 0.62f, textPaint);
-                textPaint.setTextAlign(Paint.Align.RIGHT);
-                textPaint.setColor(0xFFFFE28A);
-                c.drawText(winsTxt, right - w * 0.025f, y + rowH * 0.62f, textPaint);
+            float top = h*.265f, rowH = h*.057f, left=w*.19f, right=w*.81f;
+            uiPanel(c,new RectF(left-h*.016f,h*.19f,right+h*.016f,h*.807f),h*.015f,h*.002f,UI_PANEL,UI_EDGE);
+            uiLabel(c,"POSIÇÃO",left+w*.02f,h*.235f,h*.025f,w*.1f,UI_TEAL,Paint.Align.LEFT,true);
+            uiLabel(c,"OPERADOR",left+w*.16f,h*.235f,h*.025f,w*.25f,UI_TEAL,Paint.Align.LEFT,true);
+            uiLabel(c,"VITÓRIAS",right-w*.02f,h*.235f,h*.025f,w*.12f,UI_TEAL,Paint.Align.RIGHT,true);
+            int maxRows = 9, myPos = -1;
+            for (int i=0;i<table.size();i++) if(table.get(i).id.equals(myId)){myPos=i;break;}
+            for (int i=0;i<table.size() && i<maxRows;i++) {
+                Score.Entry e=table.get(i); boolean mine=e.id.equals(myId);
+                float y=top+i*rowH, baseline=y+rowH*.60f;
+                uiPanel(c,new RectF(left,y,right,y+rowH*.88f),h*.008f,h*.002f,
+                    mine?0xFF21433F:0xFF132A34,mine?UI_TEAL:0xFF1B3641);
+                uiLabel(c,(i<9?"0":"")+(i+1),left+w*.022f,
+                    baseline,h*.033f,w*.10f,mine?UI_TEAL:UI_MUTED,Paint.Align.LEFT,true);
+                uiLabel(c,e.nick+(mine?"  (você)":""),left+w*.16f,baseline,h*.033f,w*.32f,UI_INK,Paint.Align.LEFT,true);
+                uiLabel(c,Integer.toString(e.wins),right-w*.022f,baseline,h*.033f,w*.095f,UI_TEAL,Paint.Align.RIGHT,true);
             }
-            float below = top + Math.min(table.size(), maxRows) * rowH + h * 0.035f;
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setTextSize(h * 0.032f);
-            textPaint.setColor(0xFFDDE6F2);
-            if (table.size() <= 1) {
-                drawCenteredFit(c, "Você ainda não jogou multiplayer com pessoas: vença uma partida na rede local para somar o primeiro ponto!",
-                    w / 2f, below, w * 0.96f, h * 0.032f, h * 0.022f);
-            } else if (myPos >= maxRows) {
-                drawCenteredFit(c, "Você está em " + (myPos + 1) + "º lugar, com ★ " + score.winsOf(myId) + ".",
-                    w / 2f, below, w * 0.96f, h * 0.032f, h * 0.022f);
-            }
-            button(c, "voltar", "VOLTAR", w / 2f, h * 0.915f, w * 0.34f, h * 0.10f, 0xFF444B5A, true);
+            if(table.size()<=1) uiLabel(c,"Vença sua primeira partida em rede para subir no ranking.",
+                w*.5f,h*.83f,h*.029f,w*.85f,UI_MUTED,Paint.Align.CENTER,false);
+            else if(myPos>=maxRows) uiLabel(c,"Sua posição: "+(myPos+1)+"º  /  "+score.winsOf(myId)+" vitórias",
+                w*.5f,h*.83f,h*.029f,w*.85f,UI_MUTED,Paint.Align.CENTER,false);
+            else uiLabel(c,"Treinos não contam pontos. A tabela é sincronizada nas partidas em rede.",
+                w*.5f,h*.83f,h*.027f,w*.86f,UI_MUTED,Paint.Align.CENTER,false);
+            button(c,"voltar","‹  VOLTAR",w*.5f,h*.915f,w*.34f,h*.10f,0xFF444B5A,true);
         }
 
         private void drawScan(Canvas c, int w, int h) {
-            bgImage(c, menuBmp, w, h);
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setTextSize(h * 0.075f);
-            textPaint.setColor(0xFFFFE259);
-            c.drawText("SALAS NA REDE LOCAL", w / 2f, h * 0.13f, textPaint);
-            textPaint.setTextSize(h * 0.034f);
-            textPaint.setColor(0xFFDDE6F2);
-            c.drawText("Toque numa sala para entrar. Todos precisam estar na mesma Wi-Fi e com a mesma versão (v"
-                + Game.VERSION + ").", w / 2f, h * 0.185f, textPaint);
-            long now = System.currentTimeMillis();
-            float y = h * 0.30f;
-            if (rooms.isEmpty()) {
-                textPaint.setTextSize(h * 0.045f);
-                textPaint.setColor(0xFFFFFFFF);
-                String dots = repetir(".", 1 + (int) (timeSec * 2) % 3);
-                c.drawText("Procurando" + dots + "  (alguém precisa tocar em CRIAR PARTIDA)", w / 2f, y, textPaint);
+            menuBackground(c,w,h);
+            menuHeading(c,w,h,"SALAS NA REDE","Toque numa sala para entrar • Mesma Wi-Fi e mesma versão (v"+Game.VERSION+").",UI_INK);
+            long now=System.currentTimeMillis();
+            float y=h*.30f;
+            if(rooms.isEmpty()) {
+                uiPanel(c,new RectF(w*.15f,h*.22f,w*.85f,h*.75f),h*.018f,h*.002f,UI_PANEL,UI_EDGE);
+                float cx=w*.5f, cy=h*.43f, r=h*.12f;
+                paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(h*.004f);paint.setColor(0xFF315C65);
+                c.drawCircle(cx,cy,r,paint);c.drawCircle(cx,cy,r*.60f,paint);
+                paint.setColor(UI_TEAL);c.drawArc(cx-r,cy-r,cx+r,cy+r,timeSec*120f,58,false,paint);
+                paint.setStyle(Paint.Style.FILL);paint.setColor(UI_TEAL);c.drawCircle(cx,cy,h*.012f,paint);
+                uiLabel(c,"PROCURANDO SALAS"+repetir(".",1+(int)(timeSec*2)%3),cx,h*.62f,h*.045f,w*.65f,UI_INK,Paint.Align.CENTER,true);
+                uiLabel(c,"Outro jogador precisa tocar em CRIAR PARTIDA.",cx,h*.68f,h*.033f,w*.65f,UI_MUTED,Paint.Align.CENTER,false);
             }
-            for (int i = 0; i < rooms.size() && i < 5; i++) {
-                Net.Room r = rooms.get(i);
-                boolean fresh = now - r.lastSeen < 6000;
-                boolean sameVersion = r.version.equals(Game.VERSION);
-                String suffix = "   •   " + r.players + "/" + r.max
-                    + " jogadores   •   v" + r.version + (sameVersion ? "" : "  (VERSÃO DIFERENTE!)")
-                    + (fresh ? "" : "  (sem sinal)");
-                // nome do host truncado preservando jogadores/versão (v1.5)
-                textPaint.setTextSize(h * 0.105f * 0.40f);
-                float labelAvail = w * 0.78f * 0.92f;
-                String label = fitText("Sala de " + r.hostName,
-                    labelAvail - textPaint.measureText(suffix)) + suffix;
-                button(c, "sala" + i, label, w / 2f, y, w * 0.78f, h * 0.105f,
-                    sameVersion ? 0xFF1E6FB8 : 0xFF7A3A2E, fresh);
-                y += h * 0.135f;
+            for(int i=0;i<rooms.size() && i<5;i++) {
+                Net.Room r=rooms.get(i);boolean fresh=now-r.lastSeen<6000, same=r.version.equals(Game.VERSION);
+                String suffix="   /   "+r.players+"/"+r.max+"    v"+r.version+(same?"":"   VERSÃO DIFERENTE")+(fresh?"":"   Sem sinal");
+                textPaint.setTextSize(h*.105f*.37f);
+                float available=w*.78f-h*.105f*.25f;
+                String label=uiFit(textPaint,"Sala de "+r.hostName,available-textPaint.measureText(suffix))+suffix;
+                button(c,"sala"+i,label,w*.5f,y,w*.78f,h*.103f,same?0xFF1E6FB8:0xFF7A3A2E,fresh);
+                y+=h*.120f;
             }
-            button(c, "rescan", "PROCURAR DE NOVO", w * 0.30f, h * 0.90f, w * 0.34f, h * 0.10f, 0xFF2E8B4F, true);
-            button(c, "voltar", "VOLTAR", w * 0.70f, h * 0.90f, w * 0.34f, h * 0.10f, 0xFF444B5A, true);
+            button(c,"rescan","BUSCAR NOVAMENTE",w*.30f,h*.90f,w*.34f,h*.10f,0xFF2E8B4F,true);
+            button(c,"voltar","‹  VOLTAR",w*.70f,h*.90f,w*.34f,h*.10f,0xFF444B5A,true);
         }
 
         private void drawRobotCards(Canvas c, int w, int h, float topY) {
-            float cardW = w * 0.225f, cardH = h * 0.40f;
-            for (int t = 0; t < 4; t++) {
-                float cx = w * 0.135f + t * w * 0.243f;
-                RectF r = new RectF(cx - cardW / 2, topY, cx + cardW / 2, topY + cardH);
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(t == myType ? 0xE63A4A66 : 0xCC161B26);
-                c.drawRoundRect(r, 18, 18, paint);
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(t == myType ? 6f : 2.5f);
-                paint.setColor(t == myType ? 0xFFFFC93C : 0xFF3A4356);
-                c.drawRoundRect(r, 18, 18, paint);
-                paint.setStyle(Paint.Style.FILL);
-                Bitmap s = sprites[t * 4 + Math.max(0, net.mySlot)];
-                if (s != null) {
-                    float size = cardH * 0.56f;
-                    c.drawBitmap(s, null, new RectF(cx - size / 2, topY + cardH * 0.03f,
-                        cx + size / 2, topY + cardH * 0.03f + size), paint);
+            float cardW=w*.225f,cardH=h*.40f;
+            for(int t=0;t<4;t++) {
+                float cx=w*.135f+t*w*.243f, left=cx-cardW/2, right=cx+cardW/2;
+                boolean selected=t==myType;
+                RectF r=new RectF(left,topY,right,topY+cardH);
+                uiPanel(c,r,h*.016f,h*(selected?.004f:.002f),
+                    selected?0xF517343B:0xF013252F,selected?UI_TEAL:UI_EDGE);
+                uiRect(c,left+cardW*.04f,topY+cardH*.045f,left+cardW*.20f,topY+cardH*.06f,selected?UI_TEAL:0xFF42626D);
+                uiLabel(c,"0"+(t+1),left+cardW*.06f,topY+cardH*.135f,h*.031f,cardW*.15f,UI_MUTED,Paint.Align.LEFT,true);
+                uiLabel(c,selected?"ATIVO":"CHASSI",right-cardW*.07f,topY+cardH*.13f,h*.021f,cardW*.55f,selected?UI_TEAL:UI_MUTED,Paint.Align.RIGHT,true);
+                float cy=topY+cardH*.36f,rad=Math.min(cardW*.37f,cardH*.252f);
+                paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(h*.002f);paint.setColor(selected?0xA756B7B2:0x8043616A);
+                c.drawCircle(cx,cy,rad,paint); c.drawCircle(cx,cy,rad*.80f,paint);paint.setStyle(Paint.Style.FILL);
+                Bitmap portrait=previews[t*4+Math.max(0,Math.min(3,net.mySlot))];
+                if(portrait!=null){
+                    float size=Math.min(cardW*.91f,cardH*.60f);
+                    paint.setColor(0xFFFFFFFF);c.drawBitmap(portrait,null,new RectF(cx-size/2,cy-size/2,cx+size/2,cy+size/2),paint);
                 }
-                textPaint.setTextAlign(Paint.Align.CENTER);
-                textPaint.setTextSize(h * 0.042f);
-                textPaint.setColor(0xFFFFFFFF);
-                c.drawText(Game.TYPE_NAMES[t], cx, topY + cardH * 0.72f, textPaint);
-                textPaint.setTextSize(h * 0.027f);
-                textPaint.setColor(0xFFB9C4D6);
-                drawCenteredFit(c, Game.TYPE_DESC[t], cx, topY + cardH * 0.815f,
-                    cardW * 0.94f, h * 0.027f, h * 0.019f);
-                textPaint.setTextSize(h * 0.026f);
-                c.drawText("Vida " + (int) Game.TYPE_HP[t] + "  •  Vel. " + (int) Game.TYPE_SPEED[t],
-                    cx, topY + cardH * 0.90f, textPaint);
-                btnRects.add(r); btnIds.add("robo" + t);
+                uiLabel(c,Game.TYPE_NAMES[t],cx,topY+cardH*.68f,h*.043f,cardW*.91f,UI_INK,Paint.Align.CENTER,true);
+                uiLabel(c,Game.TYPE_DESC[t],cx,topY+cardH*.795f,h*.025f,cardW*.90f,UI_MUTED,Paint.Align.CENTER,false);
+                float barW=cardW*.38f, x1=left+cardW*.07f,x2=left+cardW*.55f;
+                uiLabel(c,"VIDA  "+(int)Game.TYPE_HP[t],x1,topY+cardH*.886f,h*.022f,barW,UI_MUTED,Paint.Align.LEFT,true);
+                uiLabel(c,"VEL  "+(int)Game.TYPE_SPEED[t],x2,topY+cardH*.886f,h*.022f,barW,UI_MUTED,Paint.Align.LEFT,true);
+                uiBar(c,x1,topY+cardH*.92f,barW,cardH*.022f,Game.TYPE_HP[t]/150f,UI_TEAL);
+                uiBar(c,x2,topY+cardH*.92f,barW,cardH*.022f,Game.TYPE_SPEED[t]/355f,UI_ORANGE);
+                btnRects.add(r);btnIds.add("robo"+t);
             }
         }
 
         private void drawLobby(Canvas c, int w, int h, boolean training) {
-            bgImage(c, menuBmp, w, h);
-            boolean prep = !training && game.phase == Game.PH_PREP;
-            int prepSeg = Math.max(0, (int) Math.ceil(game.phaseTimer));
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setColor(prep && prepSeg <= 3 ? 0xFFFF5544 : 0xFFFFE259);
-            if (prep) {
-                // contagem grande da preparação, igual nos dois celulares
-                // (relógio do host, transmitido no lobby/estado)
-                drawCenteredFit(c, "PREPARAÇÃO — RESTAM ATÉ " + prepSeg + "s",
-                    w / 2f, h * 0.105f, w * 0.96f, h * 0.068f, h * 0.040f);
+            menuBackground(c,w,h);
+            boolean prep=!training && game.phase==Game.PH_PREP;
+            int prepSeg=Math.max(0,(int)Math.ceil(game.phaseTimer));
+            String title=prep?"PREPARAÇÃO  /  "+prepSeg+"s":training?"ESCOLHA SEU ROBÔ":net.isHost?"SUA SALA  /  HOST":"SALA DE COMBATE";
+            String detail=prep?(myReady?"Pronto! Aguardando todos os jogadores.":"Selecione um robô e toque em ACEITAR E ENTRAR."):
+                training?"Treino contra IA  •  Configure os adversários e a arena":
+                net.isHost?"IP da sala: "+displayedIp()+"  •  Seus amigos devem procurar partidas na mesma Wi-Fi":
+                "Escolha seu robô e toque em PRONTO. O host começa a partida.";
+            menuHeading(c,w,h,title,detail,prep && prepSeg<=3?UI_ORANGE:UI_INK);
+            if(prep) uiBar(c,w*.15f,h*.168f,w*.70f,h*.014f,game.phaseTimer/Game.PREP_SECONDS,prepSeg<=3?UI_ORANGE:UI_TEAL);
+            drawRobotCards(c,w,h,h*.19f);
+            if(training) {
+                uiPanel(c,new RectF(w*.0225f,h*.61f,w*.446f,h*.716f),h*.009f,h*.002f,UI_PANEL,UI_EDGE);
+                uiLabel(c,"ADVERSÁRIOS  /  "+trainBots,w*.23f,h*.677f,h*.033f,w*.23f,UI_INK,Paint.Align.CENTER,true);
+                button(c,"bots-","−",w*.07f,h*.665f,w*.08f,h*.085f,0xFF444B5A,trainBots>1);
+                button(c,"bots+","+",w*.39f,h*.665f,w*.08f,h*.085f,0xFF444B5A,trainBots<3);
+                button(c,"treinoObstaculos",trainObstacles?"OBSTÁCULOS  /  ON":"OBSTÁCULOS  /  OFF",
+                    w*.72f,h*.665f,w*.43f,h*.085f,trainObstacles?0xFF24744A:0xFF36567C,true);
+                uiLabel(c,"DIFICULDADE",w*.0225f,h*.777f,h*.029f,w*.20f,UI_MUTED,Paint.Align.LEFT,true);
+                Game.BotDifficulty[] levels=Game.BotDifficulty.values();
+                for(int i=0;i<levels.length;i++){
+                    Game.BotDifficulty level=levels[i];boolean selected=trainDifficulty==level;
+                    button(c,"dificuldade"+i,level.label+(selected?"  ✓":""),w*(.365f+.247f*i),h*.765f,w*.216f,h*.085f,
+                        selected?0xFF24744A:0xFF36567C,true);
+                }
+                button(c,"lutar","LUTAR  ›",w*.5f,h*.905f,w*.36f,h*.11f,0xFFC22E2E,true);
+                button(c,"voltar","‹  VOLTAR",w*.13f,h*.905f,w*.20f,h*.10f,0xFF444B5A,true);
             } else {
-                textPaint.setTextSize(h * 0.068f);
-                c.drawText(training ? "TREINO CONTRA IA" : (net.isHost ? "SUA SALA (HOST)" : "SALA"),
-                    w / 2f, h * 0.105f, textPaint);
-            }
-            textPaint.setTextSize(h * 0.032f);
-            textPaint.setColor(0xFFDDE6F2);
-            if (prep) {
-                drawCenteredFit(c, myReady ? "Você já está pronto. Assim que todos aceitarem, a partida começa!"
-                        : "Escolha seu robô e toque em ACEITAR E ENTRAR. Se o tempo acabar, você entra com o robô selecionado.",
-                    w / 2f, h * 0.155f, w * 0.96f, h * 0.032f, h * 0.022f);
-                // barra do tempo restante da preparação
-                float barW = w * 0.70f, barH = h * 0.014f;
-                float frac = Math.max(0f, Math.min(1f, game.phaseTimer / Game.PREP_SECONDS));
-                paint.setStyle(Paint.Style.FILL);
-                paint.setColor(0xFF2A3040);
-                c.drawRoundRect(new RectF(w / 2f - barW / 2, h * 0.168f,
-                    w / 2f + barW / 2, h * 0.168f + barH), barH / 2, barH / 2, paint);
-                paint.setColor(prepSeg <= 3 ? 0xFFFF5544 : 0xFF2ECC71);
-                if (frac > 0f)
-                    c.drawRoundRect(new RectF(w / 2f - barW / 2, h * 0.168f,
-                        w / 2f - barW / 2 + barW * frac, h * 0.168f + barH), barH / 2, barH / 2, paint);
-            } else if (training) {
-                drawCenteredFit(c, "Escolha seu robô. Os robôs IA usam os outros modelos.",
-                    w / 2f, h * 0.155f, w * 0.96f, h * 0.032f, h * 0.022f);
-            } else if (net.isHost) {
-                drawCenteredFit(c, "IP desta sala: " + displayedIp() + "  •  Peça para os outros tocarem em PROCURAR PARTIDAS (mesma Wi-Fi, v"
-                    + Game.VERSION + ")", w / 2f, h * 0.155f, w * 0.96f, h * 0.032f, h * 0.022f);
-            } else {
-                drawCenteredFit(c, "Escolha seu robô e toque em PRONTO. O host começa a partida.",
-                    w / 2f, h * 0.155f, w * 0.96f, h * 0.032f, h * 0.022f);
-            }
-            drawRobotCards(c, w, h, h * 0.19f);
-            // lista de jogadores
-            float y = h * 0.665f;
-            textPaint.setTextSize(h * 0.036f);
-            if (training) {
-                textPaint.setTextAlign(Paint.Align.CENTER);
-                textPaint.setColor(0xFFFFFFFF);
-                c.drawText("Robôs IA: " + trainBots, w * 0.23f, h * 0.675f, textPaint);
-                button(c, "bots-", "−", w * 0.07f, h * 0.665f, w * 0.08f, h * 0.085f, 0xFF444B5A, trainBots > 1);
-                button(c, "bots+", "+", w * 0.39f, h * 0.665f, w * 0.08f, h * 0.085f, 0xFF444B5A, trainBots < 3);
-                button(c, "treinoObstaculos", trainObstacles ? "OBSTÁCULOS ✓" : "SEM OBSTÁCULOS",
-                    w * 0.72f, h * 0.665f, w * 0.43f, h * 0.085f, trainObstacles ? 0xFF24744A : 0xFF36567C, true);
-
-                textPaint.setTextSize(h * 0.034f);
-                textPaint.setColor(0xFFFFFFFF);
-                c.drawText("Dificuldade:", w * 0.12f, h * 0.775f, textPaint);
-                Game.BotDifficulty[] levels = Game.BotDifficulty.values();
-                for (int i = 0; i < levels.length; i++) {
-                    Game.BotDifficulty level = levels[i];
-                    boolean selected = trainDifficulty == level;
-                    button(c, "dificuldade" + i, level.label + (selected ? " ✓" : ""),
-                        w * (0.365f + 0.247f * i), h * 0.765f, w * 0.216f, h * 0.085f,
-                        selected ? 0xFF24744A : 0xFF36567C, true);
+                for(int i=0;i<Game.MAX_PLAYERS;i++){
+                    Game.Player p=game.players[i];float left=w*(.0225f+i*.243f), right=left+w*.225f;
+                    uiPanel(c,new RectF(left,h*.605f,right,h*.716f),h*.009f,h*.002f,UI_PANEL,UI_EDGE);
+                    uiRect(c,left+h*.008f,h*.619f,left+h*.016f,h*.703f,Game.SLOT_COLORS[i]);
+                    uiLabel(c,p==null?"VAGA LIVRE":p.name,left+h*.028f,h*.647f,h*.034f,right-left-h*.080f,p==null?UI_MUTED:UI_INK,Paint.Align.LEFT,true);
+                    String info=p==null?"AGUARDANDO":Game.TYPE_NAMES[p.type]+"  •  "+score.winsOf(p.deviceId)+" V";
+                    uiLabel(c,info,left+h*.028f,h*.691f,h*.023f,right-left-h*.07f,UI_MUTED,Paint.Align.LEFT,false);
+                    if(p!=null && p.ready) uiLabel(c,"✓",right-h*.012f,h*.648f,h*.032f,h*.04f,UI_TEAL,Paint.Align.RIGHT,true);
                 }
-                button(c, "lutar", "LUTAR!", w / 2f, h * 0.905f, w * 0.36f, h * 0.11f, 0xFFC22E2E, true);
-                button(c, "voltar", "VOLTAR", w * 0.13f, h * 0.905f, w * 0.20f, h * 0.10f, 0xFF444B5A, true);
-            } else {
-                // Cada slot ocupa a mesma coluna do card acima (largura
-                // fixa de 1/4 da área útil) e todo o texto é medido/
-                // truncado para caber nela — nickname longo + nome do
-                // robô + ✓ nunca invadem o slot vizinho (v1.5).
-                for (int i = 0; i < Game.MAX_PLAYERS; i++) {
-                    Game.Player p = game.players[i];
-                    float colX = w * (0.0225f + i * 0.243f);
-                    float colW = w * 0.225f;
-                    paint.setStyle(Paint.Style.FILL);
-                    paint.setColor(Game.SLOT_COLORS[i]);
-                    c.drawCircle(colX + h * 0.022f, y - h * 0.012f, h * 0.018f, paint);
-                    float textX = colX + h * 0.052f;
-                    float avail = colX + colW - textX - w * 0.006f;
-                    textPaint.setTextAlign(Paint.Align.LEFT);
-                    textPaint.setColor(p == null ? 0xFF77808F : 0xFFFFFFFF);
-                    String label;
-                    if (p == null) {
-                        textPaint.setTextSize(h * 0.034f);
-                        label = fitText("aguardando...", avail);
-                    } else {
-                        String suffix = " • " + Game.TYPE_NAMES[p.type] + (p.ready ? "  ✓" : "  ...");
-                        // encolhe a fonte um pouco antes de truncar o nome
-                        float size = h * 0.034f;
-                        textPaint.setTextSize(size);
-                        while (size > h * 0.026f
-                                && textPaint.measureText(p.name + suffix) > avail) {
-                            size *= 0.92f;
-                            textPaint.setTextSize(size);
-                        }
-                        if (textPaint.measureText(p.name + suffix) <= avail) {
-                            label = p.name + suffix;
-                        } else {
-                            // encurta o nickname, preservando robô e ✓
-                            float nameAvail = avail - textPaint.measureText(suffix);
-                            label = nameAvail > textPaint.measureText("…") * 2
-                                ? fitText(p.name, nameAvail) + suffix
-                                : fitText(p.name + suffix, avail);
-                        }
-                    }
-                    c.drawText(label, textX, y, textPaint);
-                    if (p != null) {
-                        textPaint.setTextSize(h * 0.028f);
-                        textPaint.setColor(0xFFFFE28A);
-                        c.drawText(fitText("★ " + score.winsOf(p.deviceId) + " na pontuação", avail),
-                            textX, y + h * 0.042f, textPaint);
-                    }
-                }
-                if (prep) {
-                    // aceitar a entrada vale para host e convidados; quem
-                    // já aceitou aparece com ✓ na linha de jogadores
-                    button(c, "aceitar", myReady
-                            ? "PRONTO ✓ — AGUARDANDO"
-                            : "ACEITAR E ENTRAR",
-                        w / 2f, h * 0.83f, w * 0.52f, h * 0.115f, myReady ? 0xFF2E8B4F : 0xFFC22E2E, true);
-                } else if (net.isHost) {
-                    boolean canStart = game.playerCount() >= 2;
-                    button(c, "iniciar", canStart ? "INICIAR PARTIDA (" + game.playerCount() + " jogadores)"
-                            : "AGUARDANDO JOGADORES...",
-                        w / 2f, h * 0.83f, w * 0.52f, h * 0.115f, 0xFFC22E2E, canStart);
-                } else {
-                    button(c, "pronto", myReady ? "PRONTO ✓ (tocar p/ desfazer)" : "ESTOU PRONTO!",
-                        w / 2f, h * 0.83f, w * 0.52f, h * 0.115f, myReady ? 0xFF2E8B4F : 0xFFC22E2E, true);
-                }
-                if (!prep) {
-                    button(c, "obstaculos", game.obstaclesEnabled ? "OBSTÁCULOS ✓" : "SEM OBSTÁCULOS",
-                        w * 0.878f, h * 0.83f, w * 0.22f, h * 0.078f, game.obstaclesEnabled ? 0xFF24744A : 0xFF36567C, net.isHost);
-                }
-                if (prep && net.isHost) {
-                    // host pode cancelar a preparação e voltar ao lobby
-                    button(c, "cancelarPrep", "CANCELAR", w * 0.10f, h * 0.93f, w * 0.16f, h * 0.09f, 0xFF444B5A, true);
-                } else {
-                    button(c, "voltar", "SAIR", w * 0.10f, h * 0.93f, w * 0.16f, h * 0.09f, 0xFF444B5A, true);
-                }
-                // rodapé centrado na área livre à direita do botão SAIR/
-                // CANCELAR, medido/truncado para nunca ficar atrás (v1.5)
-                textPaint.setColor(0xFF9FB0C6);
-                drawCenteredFit(c, prep
-                        ? "Quem não aceitar em 15 s entra com o robô selecionado • trocar de robô desmarca o pronto"
-                        : "Melhor de 3 • quem vencer 2 rounds é campeão • último sobrevivente vence o round",
-                    w * 0.59f, h * 0.955f, w * 0.76f, h * 0.028f, h * 0.020f);
+                if(prep) button(c,"aceitar",myReady?"PRONTO ✓  /  AGUARDANDO":"ACEITAR E ENTRAR  ›",
+                    w*.5f,h*.83f,w*.52f,h*.115f,myReady?0xFF2E8B4F:0xFFC22E2E,true);
+                else if(net.isHost){
+                    boolean canStart=game.playerCount()>=2;
+                    button(c,"iniciar",canStart?"INICIAR PARTIDA  /  "+game.playerCount()+" JOGADORES":"AGUARDANDO JOGADORES",
+                        w*.5f,h*.83f,w*.52f,h*.115f,0xFFC22E2E,canStart);
+                } else button(c,"pronto",myReady?"PRONTO ✓  /  DESFAZER":"ESTOU PRONTO  ›",
+                    w*.5f,h*.83f,w*.52f,h*.115f,myReady?0xFF2E8B4F:0xFFC22E2E,true);
+                if(!prep) button(c,"obstaculos",game.obstaclesEnabled?"OBSTÁCULOS  ✓":"SEM OBSTÁCULOS",
+                    w*.878f,h*.83f,w*.22f,h*.078f,game.obstaclesEnabled?0xFF24744A:0xFF36567C,net.isHost);
+                if(prep && net.isHost) button(c,"cancelarPrep","CANCELAR",w*.10f,h*.93f,w*.16f,h*.09f,0xFF444B5A,true);
+                else button(c,"voltar","‹  SAIR",w*.10f,h*.93f,w*.16f,h*.09f,0xFF444B5A,true);
+                uiLabel(c,prep?"Ao trocar de robô é preciso aceitar novamente.":"Melhor de 3  /  O último sobrevivente ganha o round.",
+                    w*.58f,h*.953f,h*.027f,w*.75f,UI_MUTED,Paint.Align.CENTER,false);
             }
         }
 
@@ -1468,41 +1412,51 @@ public class MainActivity extends Platform implements Net.Listener {
 
         // ---------- arena ----------
         private void drawGame(Canvas c, int w, int h) {
-            c.drawColor(0xFF0A0C11);
             // No PC, reserve margens para o placar e os comandos.
             float scale = Math.min(w / Game.ARENA_W, h / Game.ARENA_H);
             if (DESKTOP) scale *= 0.77f;
+            else scale *= .94f; // margem para a altura das paredes 3D e controles
             float ox = (w - Game.ARENA_W * scale) / 2f;
             float oy = DESKTOP ? h * 0.135f : (h - Game.ARENA_H * scale) / 2f;
+            if(shake > 0.3f) {
+                ox+=(rnd.nextFloat()-.5f)*shake; oy+=(rnd.nextFloat()-.5f)*shake;
+            }
+            float[] hammer=new float[Game.MAX_PLAYERS];
+            for(int i=0;i<hammer.length;i++) hammer[i]=hammerHits[i]!=null?hammerAge[i]:-1;
+            float[] wreckData=new float[wrecks.size()*6]; int idx=0;
+            for(Wreck wk:wrecks) {
+                wreckData[idx++]=wk.x;wreckData[idx++]=wk.y;wreckData[idx++]=wk.angle;
+                wreckData[idx++]=wk.type;wreckData[idx++]=corSlot(wk.slot);wreckData[idx++]=wk.life;
+            }
+            boolean gpu=drawArena3D(new ArenaScene(game,w,h,scale,ox,oy,timeSec,hammer,wreckData));
+            if(!gpu) c.drawColor(0xFF070B12);
             c.save();
-            if (shake > 0.3f)
-                c.translate((rnd.nextFloat() - 0.5f) * shake, (rnd.nextFloat() - 0.5f) * shake);
             c.translate(ox, oy);
             c.scale(scale, scale);
-            // piso
-            if (arenaBmp != null)
-                c.drawBitmap(arenaBmp, null, new RectF(0, 0, Game.ARENA_W, Game.ARENA_H), paint);
-            // paredes com profundidade
-            drawWalls(c);
-            for (Game.Obstacle o : game.obstacles) drawObstacle(c, o);
+            if(!gpu) {
+                if (arenaBmp != null)
+                    c.drawBitmap(arenaBmp, null, new RectF(0, 0, Game.ARENA_W, Game.ARENA_H), paint);
+                else drawWalls(c);
+                for (Game.Obstacle o : game.obstacles) drawObstacle(c, o);
+            }
             for (Pulse pulse : pulses) drawPulse(c, pulse);
             // destroços no chão: camada abaixo de minas, partículas e robôs
             // vivos — quem passa por cima aparece por cima do destroço
-            for (Wreck wk : wrecks) drawWreck(c, wk);
+            if(!gpu) for (Wreck wk : wrecks) drawWreck(c, wk);
             for (Game.Event hit : hammerHits)
                 if (hit != null) drawHammerImpact(c, hit);
             // minas
-            for (Game.Mine m : game.mines) drawMine(c, m);
+            if(!gpu) for (Game.Mine m : game.mines) drawMine(c, m);
             // particulas atras
             drawParticles(c, true);
             // robôs vivos (o morto vira destroço no chão, desenhado acima)
-            for (Game.Robot r : game.robots) if (r != null && r.alive) drawRobot(c, r);
+            for (Game.Robot r : game.robots) if (r != null && r.alive) drawRobot(c, r, gpu);
             for (Game.Obstacle o : game.obstacles)
                 if (o.type == Game.Obstacle.FIRE && o.timer < -Game.Obstacle.COOLDOWN + Game.Obstacle.FLASH)
                     drawFlames(c, o);
             for (Pulse pulse : pulses) if (pulse.from != null) drawBolt(c, pulse);
             // misseis
-            for (Game.Projectile p : game.projectiles) drawMissile(c, p);
+            if(!gpu) for (Game.Projectile p : game.projectiles) drawMissile(c, p);
             drawParticles(c, false);
             // textos flutuantes
             textPaint.setTextAlign(Paint.Align.CENTER);
@@ -1515,6 +1469,10 @@ public class MainActivity extends Platform implements Net.Listener {
             textPaint.setAlpha(255);
             c.restore();
 
+            long now=System.nanoTime();
+            if(fpsSince==0||now-fpsSince>2_000_000_000L){fpsSince=now;fpsFrames=0;}
+            fpsFrames++;
+            if(now-fpsSince>=1_000_000_000L){fpsDisplay=(int)Math.round(fpsFrames*1e9/(now-fpsSince));fpsFrames=0;fpsSince=now;}
             drawHud(c, w, h);
             if (game.phase == Game.PH_COUNTDOWN) drawCountdown(c, w, h);
             if (game.phase == Game.PH_ROUND_END) drawRoundEnd(c, w, h);
@@ -1630,7 +1588,7 @@ public class MainActivity extends Platform implements Net.Listener {
             // sprite escurecido ("a cara que morreu"), na posição/ângulo da morte
             int colorIdx = (wk.slot >= 0 && wk.slot < Game.MAX_PLAYERS) ? wk.slot : 0;
             Bitmap s = sprites[wk.type * 4 + colorIdx];
-            float size = 150f;
+            float size = 160f;
             c.save();
             c.translate(wk.x, wk.y);
             c.rotate((float) Math.toDegrees(wk.angle) + 90f);
@@ -1713,24 +1671,25 @@ public class MainActivity extends Platform implements Net.Listener {
             c.restore();
         }
 
-        private void drawRobot(Canvas c, Game.Robot r) {
+        private void drawRobot(Canvas c, Game.Robot r, boolean gpu) {
             if (!r.alive) return; // morto é destroço no chão (drawWreck), não robô
             Game.Player p = game.players[r.slot];
             // anel da cor do jogador
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(6f);
+            paint.setStrokeWidth(gpu?3.5f:6f);
             paint.setColor(Game.SLOT_COLORS[r.slot]);
             paint.setAlpha(210);
             c.drawCircle(r.rx, r.ry, 58f, paint);
             paint.setAlpha(255);
             paint.setStyle(Paint.Style.FILL);
+            if(!gpu) {
             // sombra
             paint.setColor(0x66000000);
             c.drawOval(new RectF(r.rx - 52, r.ry - 30, r.rx + 58, r.ry + 56), paint);
             Bitmap s = sprites[r.type * 4 + r.slot];
             boolean swinging = r.type == 1 && hammerHits[r.slot] != null;
             if (swinging) s = hammerBases[r.slot];
-            float size = 150f;
+            float size = 160f;
             c.save();
             c.translate(r.rx, r.ry);
             c.rotate((float) Math.toDegrees(r.rangle) + 90f);
@@ -1746,6 +1705,7 @@ public class MainActivity extends Platform implements Net.Listener {
                 c.rotate((float) Math.toDegrees(r.rangle));
                 drawHammer(c, r);
                 c.restore();
+            }
             }
             // serra girando
             if (r.sawTime > 0) {
@@ -1788,7 +1748,7 @@ public class MainActivity extends Platform implements Net.Listener {
             textPaint.setColor(Game.SLOT_COLORS[r.slot]);
             c.drawText(name, r.rx, r.ry - 76f, textPaint);
             // barra de vida
-            float bw = 104f, bh = 13f, x = r.rx - bw / 2, y = r.ry - 68f;
+            float bw = 104f, bh = 9f, x = r.rx - bw / 2, y = r.ry - 68f;
             paint.setColor(0xCC000000);
             c.drawRoundRect(new RectF(x - 2, y - 2, x + bw + 2, y + bh + 2), 6, 6, paint);
             float frac = Math.max(0f, r.hp / Math.max(1f, r.maxHp));
@@ -1819,7 +1779,7 @@ public class MainActivity extends Platform implements Net.Listener {
                 Game.Player p = game.players[i];
                 if (p == null) continue;
                 float cx = w / 2f + (i - (game.playerCount() - 1) / 2f) * chipW;
-                paint.setColor(0xB310131C);
+                paint.setColor(0xDF0A151F);
                 c.drawRoundRect(new RectF(cx - chipW / 2 + 4, h * 0.068f, cx + chipW / 2 - 4, h * 0.128f), 12, 12, paint);
                 paint.setColor(Game.SLOT_COLORS[i]);
                 c.drawCircle(cx - chipW / 2 + h * 0.032f, h * 0.098f, h * 0.016f, paint);
@@ -1833,9 +1793,12 @@ public class MainActivity extends Platform implements Net.Listener {
                 c.drawText(chipTxt, cx + h * 0.02f, h * 0.110f, textPaint);
             }
             // botoes pequenos: sair / som
-            button(c, "sairjogo", "SAIR", w * 0.055f, h * 0.055f, w * 0.10f, h * 0.075f, 0xAA444B5A, true);
-            button(c, "mudo", audio.muted ? "SOM ✕" : "SOM ✓", w * 0.945f, h * 0.055f, w * 0.10f, h * 0.075f, 0xAA444B5A, true);
+            button(c, "sairjogo", "SAIR", w * 0.055f, h * 0.055f, w * 0.10f, h * 0.075f, 0xCC243B4B, true);
+            button(c, "mudo", audio.muted ? "SOM ✕" : "SOM ✓", w * 0.945f, h * 0.055f, w * 0.10f, h * 0.075f, 0xCC243B4B, true);
 
+            textPaint.setTextSize(h*.025f);
+            textPaint.setColor(0xFF76D9E3);
+            if(fpsDisplay>0) c.drawText(fpsDisplay+" FPS",w*.945f,h*.12f,textPaint);
             Game.Robot me = (net.mySlot >= 0 && net.mySlot < 4) ? game.robots[net.mySlot] : null;
             boolean iPlay = me != null && me.alive && game.phase == Game.PH_FIGHT;
             if (DESKTOP) {
@@ -1847,7 +1810,7 @@ public class MainActivity extends Platform implements Net.Listener {
                     float x = w * 0.077f + (i == 0 ? 0 : i - 2) * h * 0.069f;
                     float y = h * (i == 0 ? 0.50f : 0.57f);
                     float half = h * 0.030f;
-                    paint.setColor(0xFF30394A);
+                    paint.setColor(0xFF203747);
                     c.drawRoundRect(x-half, y-half, x+half, y+half, 6, 6, paint);
                     textPaint.setColor(Color.WHITE);
                     c.drawText("WASD".substring(i, i+1), x, y + h * 0.010f, textPaint);
@@ -1857,13 +1820,13 @@ public class MainActivity extends Platform implements Net.Listener {
                 float joyR = h * 0.16f;
                 float baseX = joyPointer >= 0 ? joyBaseX : w * 0.14f;
                 float baseY = joyPointer >= 0 ? joyBaseY : h * 0.76f;
-                paint.setColor(0x553A4356);
+                paint.setColor(0x66334F60);
                 c.drawCircle(baseX, baseY, joyR, paint);
                 paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(3f);
-                paint.setColor(0xAAFFFFFF);
+                paint.setColor(0xA06BD5E1);
                 c.drawCircle(baseX, baseY, joyR, paint);
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(0xCCFFFFFF);
+                paint.setColor(0xD1C7F6F8);
                 float knobX = joyPointer >= 0 ? joyKnobX : baseX;
                 float knobY = joyPointer >= 0 ? joyKnobY : baseY;
                 c.drawCircle(knobX, knobY, joyR * 0.42f, paint);
@@ -1984,7 +1947,7 @@ public class MainActivity extends Platform implements Net.Listener {
             drawCenteredFit(c, champ != null ? champ.name + " É O CAMPEÃO!" : "FIM DA PARTIDA",
                 w / 2f, h * 0.46f, w * 0.94f, h * 0.095f, h * 0.050f);
             if (champ != null) {
-                Bitmap s = sprites[champ.type * 4 + champ.slot];
+                Bitmap s = previews[champ.type * 4 + champ.slot];
                 if (s != null) {
                     float size = h * 0.25f;
                     c.save();

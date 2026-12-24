@@ -1,6 +1,7 @@
 package com.bruno.smash;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.content.ClipData;
@@ -17,6 +18,7 @@ import android.graphics.BitmapFactory;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.Toast;
 
 import java.io.*;
@@ -25,6 +27,7 @@ import java.io.*;
 abstract class Platform extends Activity {
     static final boolean DESKTOP = false;
     SharedPreferences prefs;
+    private ArenaGL arenaGL;
     final Handler ui = new Handler(Looper.getMainLooper());
     boolean requestAddress() { return false; }
     abstract void initialize();
@@ -37,6 +40,24 @@ abstract class Platform extends Activity {
 
     static class Surface extends View {
         Surface(Context context) { super(context); }
+    }
+
+    // A superfície GL fica atrás da interface Canvas. O HUD mantém a mesma
+    // lógica de hitboxes/gestos; o renderizador nunca acessa a simulação.
+    void setContentView(Surface view) {
+        FrameLayout root=new FrameLayout(this);
+        try {
+            ActivityManager am=(ActivityManager)getSystemService(ACTIVITY_SERVICE);
+            if(am!=null && am.getDeviceConfigurationInfo().reqGlEsVersion>=0x20000) {
+                arenaGL=new ArenaGL(this);
+                root.addView(arenaGL,new FrameLayout.LayoutParams(-1,-1));
+            }
+        }catch(RuntimeException unavailable) { arenaGL=null; }
+        root.addView(view,new FrameLayout.LayoutParams(-1,-1));
+        super.setContentView(root);
+    }
+    boolean drawArena3D(ArenaScene scene) {
+        return arenaGL!=null && arenaGL.submit(scene);
     }
 
     Bitmap image(String name) {
@@ -53,8 +74,8 @@ abstract class Platform extends Activity {
         hideSystemUi();
     }
 
-    @Override protected void onResume() { super.onResume(); hideSystemUi(); resumeGame(); }
-    @Override protected void onPause() { super.onPause(); pauseGame(); }
+    @Override protected void onResume() { super.onResume(); if(arenaGL!=null) arenaGL.onResume(); hideSystemUi(); resumeGame(); }
+    @Override protected void onPause() { super.onPause(); pauseGame(); if(arenaGL!=null) arenaGL.onPause(); }
     @Override protected void onDestroy() { closeGame(); super.onDestroy(); }
     @Override public void onBackPressed() { if (!back()) super.onBackPressed(); }
 

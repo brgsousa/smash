@@ -44,6 +44,7 @@ abstract class Platform {
         else mostrarDialogoNickname(first,"",false);
     }
     void setContentView(Surface panel){viewIOS=panel;}
+    boolean drawArena3D(ArenaScene scene) { return false; }
     Bitmap image(String name){return new Bitmap(name);}
     String sugerirNicknameDoAparelho(){return null;}
     private native String documents() /*-[

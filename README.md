@@ -4,11 +4,11 @@ Combate de robôs com visão de cima para Android 7.0 ou superior e Windows 10/1
 Treine contra a IA ou jogue com 2 a 4 pessoas na mesma rede local. Todos os dispositivos
 precisam usar a **mesma versão** do jogo.
 
-**Versão 1.9** · `versionCode 10` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+**Versão 2.0** · `versionCode 11` · `com.bruno.smash` · minSdk 24 · targetSdk 34
 
 ## Jogar no Windows
 
-Extraia **smash-v1.9-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
+Extraia **smash-v2.0-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
 Mantenha `smash.jar` e `runtime` junto ao executável. O jogo inclui o Java,
 abre em janela redimensionável e aceita um jogador por computador.
 
@@ -100,12 +100,49 @@ Com JDK 21, se o D8 do Build Tools 34 falhar, use o Build Tools 36.1.0:
 ANDROID_BUILD_TOOLS_VERSION=36.1.0 bash ./build-manual.sh
 ```
 
-O script verifica a assinatura de depuração e gera apenas `smash-v1.9.apk`
+O script verifica a assinatura e gera `smash-v2.0.apk`
 na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
 
 **Para manter o nickname e a pontuação**, atualize o jogo por cima da instalação
 atual com um APK assinado pela mesma chave. Desinstalar e instalar de novo
 gera outro identificador e perde o vínculo com os pontos anteriores.
+
+## Assinar o APK sem depender de uma máquina específica
+
+Para uma distribuição estável, conserve uma única keystore privada e assine as versões
+com ela. Uma atualização exige o mesmo ID do aplicativo e assinatura compatível.
+O script aceita estes parâmetros, sem salvar senhas no repositório:
+
+```bash
+export SMASH_KEYSTORE="$HOME/chaves/smash.p12"
+export SMASH_KEY_ALIAS=smash
+read -rs -p "Senha da keystore: " SMASH_STORE_PASS; echo
+export SMASH_STORE_PASS
+ANDROID_BUILD_TOOLS_VERSION=36.1.0 bash ./build-manual.sh
+unset SMASH_STORE_PASS SMASH_KEY_PASS
+```
+
+Se a chave interna tiver outra senha, configure também `SMASH_KEY_PASS`. Sem
+`SMASH_KEYSTORE`, o build usa a chave de depuração local. O arquivo de chave
+e as senhas **nunca** devem entrar no repositório nem no release. O APK final pode
+ser anexado à página de Releases do GitHub, sem executar GitHub Actions.
+
+## Gráficos 3D
+
+No Android, a arena usa OpenGL ES 2.0, malhas tridimensionais de robôs, arena,
+obstáculos e objetos de combate, iluminação direcional, teste de profundidade e
+sombras de contato. Os buffers de vértices são enviados à GPU uma única vez por
+contexto e a simulação publica snapshots pequenos sem bloquear a thread GL.
+A câmera ortográfica oblíqua mantém a correspondência com a arena física e HUD.
+A meta de 60 FPS desconta a duração da atualização; o HUD exibe FPS medidos na UI.
+O modo compatível Canvas e as outras plataformas usam renders das mesmas malhas 3D;
+a simulação, a rede e os controles são compartilhados e não foram reescritos.
+Em Android que não inicializar GL, o renderer Canvas continua disponível.
+
+A trilha original continua incluída. No Android, recursos opcionais `musica_1`,
+`musica_2` e `musica_3` em `res/raw` entram automaticamente numa fila
+aleatória sem repetir a última faixa na transição. Essas três músicas novas
+ainda precisam ser fornecidas; sem elas, a música legada toca em loop.
 
 ## Testes sem Android SDK
 
@@ -154,6 +191,12 @@ de Canvas usadas pelas telas compartilhadas. O lançador nativo fica em `desktop
 - O script de build confere as ferramentas antes de limpar a pasta de trabalho e verifica a assinatura antes de substituir o APK.
 
 ## Histórico de versões
+
+- **v2.0** (versionCode 11, 24/12/2026) — Nova direção visual industrial
+  futurista, menus e seleção de robôs reformulados, arena e robôs 3D em tempo
+  real no Android, iluminação e HUD modernizados. Modo compatível com arte 3D
+  renderizada. Preparação para playlist aleatória com faixa legada preservada.
+  Configuração de chave estável para builds manuais; sem GitHub Actions Android.
 
 - **v1.9** (versionCode 10, 23/12/2026) — Treino com obstáculos opcionais
   e IA em três níveis: fácil reage mais devagar, movimenta-se mais lentamente
