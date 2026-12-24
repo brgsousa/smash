@@ -6,8 +6,8 @@ import java.util.Random;
 
 /** Simulação autoritativa do S.M.A.S.H. (roda no host; no treino, no próprio aparelho). */
 public class Game {
-    public static final String VERSION = "2.1";
-    public static final int VERSION_CODE = 12;
+    public static final String VERSION = "2.2";
+    public static final int VERSION_CODE = 13;
     public static final float ARENA_W = 1600f, ARENA_H = 1000f, WALL = 52f;
     public static final int MAX_PLAYERS = 4;
 

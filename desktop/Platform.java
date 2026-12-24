@@ -66,6 +66,8 @@ abstract class Platform {
         frame.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
         frame.addWindowListener(new WindowAdapter() {
             @Override public void windowClosing(WindowEvent e) { exit(); }
+            @Override public void windowIconified(WindowEvent e) { pauseGame(); }
+            @Override public void windowDeiconified(WindowEvent e) { resumeGame(); }
         });
         frame.setVisible(true);
         surface.requestFocusInWindow();
