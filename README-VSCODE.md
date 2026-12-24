@@ -24,8 +24,12 @@ Pressione **Ctrl+Shift+B** para executar a tarefa **Gerar APK (build manual)**.
 No terminal, o comando equivalente é `bash ./build-manual.sh`.
 
 O arquivo `smash-v2.0.apk` fica na raiz do projeto. Para atualizar o jogo
-mantendo o nickname e a pontuação, use a mesma chave de assinatura da
-instalação anterior.
+mantendo o nickname e a pontuação, use a chave oficial do Smash 2.0.
+Configure `SMASH_KEYSTORE` ou salve a keystore privada em
+`$HOME/chaves/smash-signing-key.p12`. O script verifica a identidade do
+certificado e se recusa a gerar um APK oficial com chave diferente.
+Também é possível acionar manualmente **Actions → Android - APK assinado**
+para gerar o APK com a mesma chave guardada em Secrets do repositório.
 
 Para gerar a versão de PC no Linux, abra **Tarefas → Executar Tarefa** e
 selecione **Gerar ZIP portátil para Windows x64**. Veja os pré-requisitos no
@@ -41,5 +45,5 @@ selecione **Gerar ZIP portátil para Windows x64**. Veja os pré-requisitos no
 
 ## 5. Ao lançar uma versão nova
 Atualize `versionCode` e `versionName` em `app/build.gradle` e os valores
-correspondentes em `build-manual.sh`, incluindo o nome do APK. Mantenha também `VERSION` e `VERSION_CODE` em `Game.java` sincronizados.
+correspondentes em `Game.java`. O script deriva o nome do APK e verifica se as versões coincidem.
 Todos os celulares precisam usar a mesma versão para jogar em rede.

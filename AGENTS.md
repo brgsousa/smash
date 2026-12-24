@@ -31,7 +31,7 @@ landscape tela cheia. Versão atual: **2.0** (versionCode 11).
   Sem campeão, jogue outro round. O último sobrevivente vence o round.
 - Multiplayer exige **mesma versão** em todos os celulares (handshake recusa
   versão diferente). Ao lançar versão nova, suba `versionCode`/`versionName`
-  em `app/build.gradle`, `Game.java` e `build-manual.sh`.
+  em `app/build.gradle` e `Game.java`. O script deriva os metadados.
 - Pontuação: +1 por partida vencida contra pessoas, nunca por round/bot;
   anti-duplicação por ID de partida; tabela sincroniza celular a celular.
 - Preparação de 15 s ao iniciar (v1.6): escolher robô + ACEITAR E ENTRAR;
@@ -47,8 +47,15 @@ landscape tela cheia. Versão atual: **2.0** (versionCode 11).
 - No Linux, `./build-windows.sh` gera o ZIP portátil para Windows com JRE.
   A opção `--jar` permite testar o desktop só com JDK 17+. Veja README.md.
 - VS Code: `Ctrl+Shift+B` executa `bash ./build-manual.sh` no Linux e gera
-  `smash-v2.0.apk` assinado com a chave de depuração. Requer JDK 17+, `zip`
+  `smash-v2.0.apk` assinado com a chave oficial do Smash. Requer JDK 17+, `zip`
   e Android SDK (Build Tools 34.0.0 e plataforma Android 34).
+- Para releases Android, use **GitHub Actions: Android - APK assinado**, disparo
+  manual na main; `publish_release=true` somente para versão inédita. Não acione
+  automaticamente em pushes, para poupar minutos. Os Secrets da chave oficial
+  já são configurados no repositório; nunca mostre ou versione a chave/senha.
+- O build manual também usa a mesma keystore e valida a impressão digital
+  pública. Não gere substituta, não remova o verificador e não publique APK
+  de depuração. Antes de publicar, o certificado precisa coincidir com v2.0.
 - Alternativa: projeto Gradle padrão (`app/build.gradle`, AGP 8.5.2) —
   abre no Android Studio e na extensão Gradle do VS Code.
 - Instalar por cima da versão anterior mantém nickname e pontuação.
