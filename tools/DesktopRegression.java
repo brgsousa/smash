@@ -172,6 +172,71 @@ public class DesktopRegression {
             render(null);
             check((boolean)get("trainObstacles"), "nova sessão restaura obstáculos ativos");
         }
+        // Percorre a UI real e o ciclo de vida compartilhado com Android.
+        Game practice;
+        float timer, hp, x, cooldown;
+        synchronized (get("stateLock")) {
+            click(.5,.905,1);
+            practice=(Game)get("game");
+            render(null);
+            click(.174,.055,1);
+            check((boolean)get("trainPaused"),"botão pausa durante a largada");
+            timer=practice.phaseTimer;
+            render("pausa");
+        }
+        Thread.sleep(230);
+        synchronized (get("stateLock")) {
+            check(practice.phaseTimer==timer,"contagem regressiva congelada");
+            app.controls(1,0,true,true);
+            check((float)get("joyX")==0 && !(boolean)get("pressP1") && !(boolean)get("pressP2"),"entrada bloqueada durante pausa");
+            click(.5,.57,1);
+            check(!(boolean)get("trainPaused"),"continuar");
+            practice.phase=Game.PH_FIGHT;
+            practice.robots[0].cd1=2f;
+            app.pauseGame(); // Android onPause / minimização
+            check((boolean)get("trainPaused"),"pausa automática ao minimizar");
+            hp=practice.robots[0].hp; x=practice.robots[0].x; cooldown=practice.robots[0].cd1;
+        }
+        Thread.sleep(230);
+        synchronized (get("stateLock")) {
+            app.resumeGame();
+            check((boolean)get("trainPaused"),"continua pausado ao retornar");
+            check(practice.robots[0].hp==hp && practice.robots[0].x==x && practice.robots[0].cd1==cooldown,"simulação e cooldown congelados");
+            render("pausa-retorno");
+            click(.5,.57,1);
+        }
+        Thread.sleep(230);
+        synchronized (get("stateLock")) {
+            check(practice.robots[0].cd1<cooldown,"simulação retoma após continuar");
+            render(null);
+            click(.174,.055,1);
+            render(null);
+            click(.5,.695,1);
+            check(get("screen").toString().equals("MENU") && !(boolean)get("trainPaused"),"sair limpa pausa");
+            render(null);
+            click(.5,.5,1);
+            Game lan=(Game)get("game");
+            lan.addPlayer("Convidado",1,false).ready=true;
+            render(null);
+            click(.5,.83,1);
+            check(lan.phase==Game.PH_COUNTDOWN && !lan.training,"partida LAN");
+            render("lan-sem-pausa");
+            var buttons = panel.getClass().getDeclaredField("btnIds");
+            buttons.setAccessible(true);
+            check(!((java.util.List<?>)buttons.get(panel)).contains("pausarTreino"),"multiplayer não tem botão de pausa");
+            lan.phase=Game.PH_FIGHT;
+            lan.robots[0].cd1=2f;
+            app.pauseGame();
+            check(!(boolean)get("trainPaused"),"multiplayer não pausa ao minimizar");
+            cooldown=lan.robots[0].cd1;
+        }
+        Thread.sleep(230);
+        synchronized (get("stateLock")) {
+            Game lan=(Game)get("game");
+            check(lan.robots[0].cd1<cooldown,"simulação LAN continua ao minimizar");
+            app.resumeGame();
+            app.back();
+        }
         app.closeGame();
     }
     public static void main(String[] args) throws Exception {
@@ -180,7 +245,7 @@ public class DesktopRegression {
             try { test(); }
             catch (Throwable t) { t.printStackTrace(); System.exit(1); }
         });
-        System.out.println("OK - menu, pontuação, treino, martelo, teclado, mouse, redimensionamento e Esc");
+        System.out.println("OK - menu, pontuação, treino, martelo, controles, pausa manual e automática; LAN sem pausa");
         System.exit(0);
     }
 }

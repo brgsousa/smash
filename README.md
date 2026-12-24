@@ -4,11 +4,11 @@ Combate de robôs com visão de cima para Android 7.0 ou superior e Windows 10/1
 Treine contra a IA ou jogue com 2 a 4 pessoas na mesma rede local. Todos os dispositivos
 precisam usar a **mesma versão** do jogo.
 
-**Versão 2.1** · `versionCode 12` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+**Versão 2.2** · `versionCode 13` · `com.bruno.smash` · minSdk 24 · targetSdk 34
 
 ## Jogar no Windows
 
-Extraia **smash-v2.1-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
+Extraia **smash-v2.2-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
 Mantenha `smash.jar` e `runtime` junto ao executável. O jogo inclui o Java,
 abre em janela redimensionável e aceita um jogador por computador.
 
@@ -100,7 +100,7 @@ Com JDK 21, se o D8 do Build Tools 34 falhar, use o Build Tools 36.1.0:
 ANDROID_BUILD_TOOLS_VERSION=36.1.0 bash ./build-manual.sh
 ```
 
-O script verifica a assinatura e gera `smash-v2.1.apk`
+O script verifica a assinatura e gera `smash-v2.2.apk`
 na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
 
 **Para manter o nickname e a pontuação**, atualize o jogo por cima da instalação
@@ -216,6 +216,7 @@ de Canvas usadas pelas telas compartilhadas. O lançador nativo fica em `desktop
 
 ## Histórico de versões
 
+- **v2.2** (versionCode 13, 24/12/2026) — Nomes retirados da área dos robôs (as cores, barras de vida e legenda superior continuam); botão de pausa e pausa automática ao minimizar o treinamento, com retomada manual. Multiplayer não pausa.
 - **v2.1** (versionCode 12, 24/12/2026) — Centro de treinamento reorganizado, obstáculos ativados por padrão, minas identificadas pela cor do dono e martelada vertical frontal de alto dano com preparação, impacto e recuperação.
 - **v2.0** (versionCode 11, 24/12/2026) — Nova direção visual industrial
   futurista, menus e seleção de robôs reformulados, arena e robôs 3D em tempo

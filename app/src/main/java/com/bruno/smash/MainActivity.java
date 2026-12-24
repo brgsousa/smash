@@ -57,6 +57,10 @@ public class MainActivity extends Platform implements Net.Listener {
     private final Object stateLock = new Object();
     private volatile boolean erroRegistradoNestaSessao = false;
 
+    // Pausa é exclusivamente local: jamais altera a fase ou o relógio da LAN.
+    private boolean trainPaused = false;
+    private boolean backgrounded = false;
+
     // input local
     private float joyX = 0, joyY = 0;
     private boolean pressP1 = false, pressP2 = false;
@@ -103,8 +107,44 @@ public class MainActivity extends Platform implements Net.Listener {
 
     private static int corSlot(int slot) { return Math.max(0, Math.min(3, slot)); }
 
-    @Override void resumeGame() { audio.startMusic(); startLoop(); }
-    @Override void pauseGame() { audio.pauseMusic(); }
+    @Override void resumeGame() {
+        synchronized (stateLock) {
+            backgrounded = false;
+            if (!trainPaused) audio.startMusic();
+        }
+        startLoop();
+    }
+    @Override void pauseGame() {
+        synchronized (stateLock) {
+            backgrounded = true;
+            if (canPauseTraining()) setTrainingPaused(true);
+            audio.pauseMusic();
+        }
+    }
+
+    private boolean canPauseTraining() {
+        return screen == Screen.GAME && game.training && game.phase != Game.PH_MATCH_END;
+    }
+
+    private void clearLocalControls() {
+        joyX = joyY = 0;
+        pressP1 = pressP2 = false;
+        if (view != null) view.joyPointer = view.p1Pointer = view.p2Pointer = -1;
+        if (game != null && game.training && game.robots[0] != null) {
+            Game.Robot r = game.robots[0];
+            r.jx = r.jy = 0;
+            r.wantP1 = r.wantP2 = false;
+        }
+    }
+
+    private void setTrainingPaused(boolean paused) {
+        if (!canPauseTraining()) return;
+        trainPaused = paused;
+        clearLocalControls();
+        if (paused || backgrounded) audio.pauseMusic();
+        else audio.startMusic();
+        if (view != null) view.postInvalidate();
+    }
     @Override void closeGame() {
         loopRunning = false;
         synchronized (stateLock) { net.stop(); audio.release(); }
@@ -120,7 +160,7 @@ public class MainActivity extends Platform implements Net.Listener {
 
     void controls(float x, float y, boolean first, boolean second) {
         synchronized (stateLock) {
-            if (screen != Screen.GAME) return;
+            if (screen != Screen.GAME || trainPaused) return;
             joyX = x;
             joyY = y;
             if (game.phase == Game.PH_FIGHT) {
@@ -194,8 +234,10 @@ public class MainActivity extends Platform implements Net.Listener {
 
     // ---------------- fluxo de telas ----------------
     private void resetGame() {
-        joyX = joyY = 0;
-        pressP1 = pressP2 = false;
+        clearLocalControls();
+        boolean wasPaused = trainPaused;
+        trainPaused = false;
+        if (wasPaused && !backgrounded) audio.startMusic();
         waitingStart = false;
         lastPhaseSeen = Game.PH_LOBBY;
         net.stop();
@@ -335,6 +377,7 @@ public class MainActivity extends Platform implements Net.Listener {
 
     private void rematchToLobby() {
         // host volta todos ao lobby mantendo jogadores; cliente aguarda o host
+        trainPaused = false;
         waitingStart = false;
         game.phase = Game.PH_LOBBY;
         game.round = 0; game.champion = -1;
@@ -453,100 +496,104 @@ public class MainActivity extends Platform implements Net.Listener {
                         // cliente: tela sempre seguindo a fase do host,
                         // mesmo se algum callback/pacote se perder (v1.5)
                         syncScreenWithPhase();
-                        if (screen == Screen.GAME && iAmHost) {
-                            if (waitingStart) {
-                                // contagem congelada até todos entrarem;
-                                // retransmite lobby+estado para quem perdeu
-                                // o pacote de início entrar (v1.5)
-                                if (net.allClientsEntered()) {
-                                    waitingStart = false;
-                                } else if (System.currentTimeMillis() > waitStartDeadline) {
-                                    waitingStart = false;
-                                    setStatus("Começando mesmo assim: "
-                                        + nomesPendentes() + " ainda não entrou.");
+                        // Enquanto pausado, o relógio do loop segue sem acumular dt.
+                        // A simulação, efeitos, cooldowns e contagens ficam congelados.
+                        if (!(trainPaused && canPauseTraining())) {
+                            if (screen == Screen.GAME && iAmHost) {
+                                if (waitingStart) {
+                                    // contagem congelada até todos entrarem;
+                                    // retransmite lobby+estado para quem perdeu
+                                    // o pacote de início entrar (v1.5)
+                                    if (net.allClientsEntered()) {
+                                        waitingStart = false;
+                                    } else if (System.currentTimeMillis() > waitStartDeadline) {
+                                        waitingStart = false;
+                                        setStatus("Começando mesmo assim: "
+                                            + nomesPendentes() + " ainda não entrou.");
+                                    }
+                                    netAcc += dt;
+                                    if (netAcc >= 0.25f) {
+                                        netAcc = 0f;
+                                        net.broadcastLobby();
+                                        net.broadcastState();
+                                        view.consumeEvents(true);
+                                    }
+                                } else {
+                                    game.setInput(0, joyX, joyY, pressP1, pressP2);
+                                    pressP1 = false; pressP2 = false;
+                                    game.update(dt);
+                                    netAcc += dt;
+                                    if (!game.training && netAcc >= 0.04f) { // 25 Hz
+                                        netAcc = 0f;
+                                        net.broadcastState();
+                                        view.consumeEvents(true); // consome e limpa após transmitir
+                                    }
+                                    // lobby retransmitido 1x/s durante a partida:
+                                    // cliente que ficou para trás se sincroniza
+                                    lobbyAcc += dt;
+                                    if (!game.training && lobbyAcc >= 1.0f) {
+                                        lobbyAcc = 0f;
+                                        net.broadcastLobby();
+                                    }
                                 }
+                            } else if (screen == Screen.GAME && !iAmHost) {
+                                netAcc += dt;
+                                if (netAcc >= 0.04f) {
+                                    netAcc = 0f;
+                                    net.sendInput(joyX, joyY, pressP1, pressP2);
+                                    pressP1 = false; pressP2 = false;
+                                }
+                            } else if (screen == Screen.LOBBY && net.isHost && !game.training
+                                    && game.phase == Game.PH_PREP) {
+                                // preparação de 15 s (v1.6): relógio do host;
+                                // transmite lobby+estado 4x/s para o cliente
+                                // ver a contagem e entrar nela mesmo se perder
+                                // pacotes. Todos aceitando (ou o tempo
+                                // acabando) começa; sobrando <2, cancela.
+                                int prep = game.updatePreparation(dt);
                                 netAcc += dt;
                                 if (netAcc >= 0.25f) {
                                     netAcc = 0f;
                                     net.broadcastLobby();
                                     net.broadcastState();
-                                    view.consumeEvents(true);
+                                    view.consumeEvents(true); // bips dos últimos 3 s
                                 }
-                            } else {
-                                game.setInput(0, joyX, joyY, pressP1, pressP2);
-                                pressP1 = false; pressP2 = false;
-                                game.update(dt);
+                                if (prep == Game.PREP_COMECA) beginMatchNow();
+                                else if (prep == Game.PREP_CANCELA)
+                                    hostCancelPreparation("Preparação cancelada: ficou menos de 2 jogadores conectados.");
+                            } else if (screen == Screen.LOBBY && !net.isHost && net.mySlot >= 0) {
+                                // relógio da preparação anda localmente entre
+                                // pacotes; o valor do host sempre sobrescreve
+                                if (game.phase == Game.PH_PREP)
+                                    game.phaseTimer = Math.max(0f, game.phaseTimer - dt);
                                 netAcc += dt;
-                                if (!game.training && netAcc >= 0.04f) { // 25 Hz
-                                    netAcc = 0f;
-                                    net.broadcastState();
-                                    view.consumeEvents(true); // consome e limpa após transmitir
-                                }
-                                // lobby retransmitido 1x/s durante a partida:
-                                // cliente que ficou para trás se sincroniza
+                                // Repete a escolha se o SET se perdeu antes de chegar ao host.
+                                Game.Player me = game.players[net.mySlot];
+                                if (me != null && (me.ready != myReady || me.type != myType) && netAcc >= 0.25f) {
+                                    net.sendSet(myType, myReady);
+                                    netAcc = 0;
+                                } else if (netAcc >= 1.0f) { netAcc = 0f; net.sendPing(); }
+                            } else if (screen == Screen.LOBBY && net.isHost && !game.training) {
+                                // host no lobby retransmite 1x/s: garante que
+                                // cliente vindo da revanche volte ao lobby e que
+                                // quem acabou de entrar veja a sala atualizada
                                 lobbyAcc += dt;
-                                if (!game.training && lobbyAcc >= 1.0f) {
-                                    lobbyAcc = 0f;
-                                    net.broadcastLobby();
-                                }
+                                if (lobbyAcc >= 1.0f) { lobbyAcc = 0f; net.broadcastLobby(); }
                             }
-                        } else if (screen == Screen.GAME && !iAmHost) {
-                            netAcc += dt;
-                            if (netAcc >= 0.04f) {
-                                netAcc = 0f;
-                                net.sendInput(joyX, joyY, pressP1, pressP2);
-                                pressP1 = false; pressP2 = false;
+                            conferirPontoDoCampeao();
+                            // sincronização periódica da tabela enquanto conectado
+                            // (lobby e partida): garante convergência mesmo se um
+                            // pacote UDP se perder; merge é idempotente
+                            scoreAcc += dt;
+                            if (scoreAcc >= 3.0f) {
+                                scoreAcc = 0f;
+                                if (!game.training && net.running && net.mySlot >= 0
+                                        && (screen == Screen.LOBBY || screen == Screen.GAME))
+                                    net.sendScoreTable();
                             }
-                        } else if (screen == Screen.LOBBY && net.isHost && !game.training
-                                && game.phase == Game.PH_PREP) {
-                            // preparação de 15 s (v1.6): relógio do host;
-                            // transmite lobby+estado 4x/s para o cliente
-                            // ver a contagem e entrar nela mesmo se perder
-                            // pacotes. Todos aceitando (ou o tempo
-                            // acabando) começa; sobrando <2, cancela.
-                            int prep = game.updatePreparation(dt);
-                            netAcc += dt;
-                            if (netAcc >= 0.25f) {
-                                netAcc = 0f;
-                                net.broadcastLobby();
-                                net.broadcastState();
-                                view.consumeEvents(true); // bips dos últimos 3 s
-                            }
-                            if (prep == Game.PREP_COMECA) beginMatchNow();
-                            else if (prep == Game.PREP_CANCELA)
-                                hostCancelPreparation("Preparação cancelada: ficou menos de 2 jogadores conectados.");
-                        } else if (screen == Screen.LOBBY && !net.isHost && net.mySlot >= 0) {
-                            // relógio da preparação anda localmente entre
-                            // pacotes; o valor do host sempre sobrescreve
-                            if (game.phase == Game.PH_PREP)
-                                game.phaseTimer = Math.max(0f, game.phaseTimer - dt);
-                            netAcc += dt;
-                            // Repete a escolha se o SET se perdeu antes de chegar ao host.
-                            Game.Player me = game.players[net.mySlot];
-                            if (me != null && (me.ready != myReady || me.type != myType) && netAcc >= 0.25f) {
-                                net.sendSet(myType, myReady);
-                                netAcc = 0;
-                            } else if (netAcc >= 1.0f) { netAcc = 0f; net.sendPing(); }
-                        } else if (screen == Screen.LOBBY && net.isHost && !game.training) {
-                            // host no lobby retransmite 1x/s: garante que
-                            // cliente vindo da revanche volte ao lobby e que
-                            // quem acabou de entrar veja a sala atualizada
-                            lobbyAcc += dt;
-                            if (lobbyAcc >= 1.0f) { lobbyAcc = 0f; net.broadcastLobby(); }
+                            view.consumeEvents(false);
+                            view.updateVisuals(dt);
                         }
-                        conferirPontoDoCampeao();
-                        // sincronização periódica da tabela enquanto conectado
-                        // (lobby e partida): garante convergência mesmo se um
-                        // pacote UDP se perder; merge é idempotente
-                        scoreAcc += dt;
-                        if (scoreAcc >= 3.0f) {
-                            scoreAcc = 0f;
-                            if (!game.training && net.running && net.mySlot >= 0
-                                    && (screen == Screen.LOBBY || screen == Screen.GAME))
-                                net.sendScoreTable();
-                        }
-                        view.consumeEvents(false);
-                        view.updateVisuals(dt);
                     }
                     view.postInvalidate();
                 } catch (Throwable t) {
@@ -1454,7 +1501,7 @@ public class MainActivity extends Platform implements Net.Listener {
             else scale *= .94f; // margem para a altura das paredes 3D e controles
             float ox = (w - Game.ARENA_W * scale) / 2f;
             float oy = DESKTOP ? h * 0.135f : (h - Game.ARENA_H * scale) / 2f;
-            if(shake > 0.3f) {
+            if(shake > 0.3f && !trainPaused) {
                 ox+=(rnd.nextFloat()-.5f)*shake; oy+=(rnd.nextFloat()-.5f)*shake;
             }
             float[] wreckData=new float[wrecks.size()*6]; int idx=0;
@@ -1512,6 +1559,19 @@ public class MainActivity extends Platform implements Net.Listener {
             if (game.phase == Game.PH_ROUND_END) drawRoundEnd(c, w, h);
             if (game.phase == Game.PH_MATCH_END) drawMatchEnd(c, w, h);
             if (waitingStart && net.isHost) drawWaitingStart(c, w, h);
+            if (trainPaused && canPauseTraining()) drawTrainingPause(c, w, h);
+        }
+
+        private void drawTrainingPause(Canvas c, int w, int h) {
+            // A sobreposição captura todo toque; nenhuma ação da arena fica acessível.
+            btnRects.clear(); btnIds.clear();
+            uiRect(c,0,0,w,h,0xAA071118);
+            RectF box = new RectF(w*.285f,h*.25f,w*.715f,h*.76f);
+            uiPanel(c,box,h*.025f,Math.max(1f,h*.003f),0xFB122630,UI_TEAL);
+            uiLabel(c,"CENTRO DE TREINAMENTO",w*.5f,h*.337f,h*.029f,w*.38f,UI_MUTED,Paint.Align.CENTER,true);
+            uiLabel(c,"PAUSADO",w*.5f,h*.465f,h*.085f,w*.38f,UI_INK,Paint.Align.CENTER,true);
+            button(c,"retomarTreino","CONTINUAR  ›",w*.5f,h*.57f,w*.32f,h*.10f,0xFF21796E,true);
+            button(c,"sairjogo","SAIR DO TREINO",w*.5f,h*.695f,w*.32f,h*.083f,0xFF344956,true);
         }
 
         /** Host esperando os clientes entrarem na partida (v1.5): aviso
@@ -1678,7 +1738,6 @@ public class MainActivity extends Platform implements Net.Listener {
 
         private void drawRobot(Canvas c, Game.Robot r, boolean gpu) {
             if (!r.alive) return; // morto é destroço no chão (drawWreck), não robô
-            Game.Player p = game.players[r.slot];
             // anel da cor do jogador
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(gpu?3.5f:6f);
@@ -1741,17 +1800,10 @@ public class MainActivity extends Platform implements Net.Listener {
                     c.drawText("★", r.rx + (float) Math.cos(a) * 44f, r.ry - 58f + (float) Math.sin(a) * 10f, textPaint);
                 }
             }
-            drawNamePlate(c, r, p);
+            drawRobotHealth(c, r);
         }
 
-        private void drawNamePlate(Canvas c, Game.Robot r, Game.Player p) {
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setTextSize(27f);
-            String name = fitText(p == null ? "?" : p.name, 190f);
-            textPaint.setColor(0xFF000000);
-            c.drawText(name, r.rx + 2, r.ry - 76f + 2, textPaint);
-            textPaint.setColor(Game.SLOT_COLORS[r.slot]);
-            c.drawText(name, r.rx, r.ry - 76f, textPaint);
+        private void drawRobotHealth(Canvas c, Game.Robot r) {
             // barra de vida
             float bw = 104f, bh = 9f, x = r.rx - bw / 2, y = r.ry - 68f;
             paint.setColor(0xCC000000);
@@ -1798,14 +1850,18 @@ public class MainActivity extends Platform implements Net.Listener {
                 c.drawText(chipTxt, cx + h * 0.02f, h * 0.110f, textPaint);
             }
             // botoes pequenos: sair / som
-            button(c, "sairjogo", "SAIR", w * 0.055f, h * 0.055f, w * 0.10f, h * 0.075f, 0xCC243B4B, true);
-            button(c, "mudo", audio.muted ? "SOM ✕" : "SOM ✓", w * 0.945f, h * 0.055f, w * 0.10f, h * 0.075f, 0xCC243B4B, true);
+            boolean pauseAvailable = canPauseTraining();
+            float topY = h*(pauseAvailable?.036f:.055f), topH = h*(pauseAvailable?.060f:.075f);
+            button(c, "sairjogo", "SAIR", w * 0.055f, topY, w * 0.10f, topH, 0xCC243B4B, true);
+            button(c, "mudo", audio.muted ? "SOM ✕" : "SOM ✓", w * 0.945f, topY, w * 0.10f, topH, 0xCC243B4B, true);
+            if (pauseAvailable)
+                button(c, "pausarTreino", "Ⅱ  PAUSAR", w*.174f, topY, w*.124f, topH, 0xFF245D60, true);
 
             textPaint.setTextSize(h*.025f);
             textPaint.setColor(0xFF76D9E3);
             if(fpsDisplay>0) c.drawText(fpsDisplay+" FPS",w*.945f,h*.12f,textPaint);
             Game.Robot me = (net.mySlot >= 0 && net.mySlot < 4) ? game.robots[net.mySlot] : null;
-            boolean iPlay = me != null && me.alive && game.phase == Game.PH_FIGHT;
+            boolean iPlay = me != null && me.alive && game.phase == Game.PH_FIGHT && !trainPaused;
             if (DESKTOP) {
                 textPaint.setTextAlign(Paint.Align.CENTER);
                 textPaint.setTextSize(h * 0.026f);
@@ -2011,6 +2067,7 @@ public class MainActivity extends Platform implements Net.Listener {
                             return true;
                         }
                     }
+                    if (trainPaused) return true;
                     if (DESKTOP) return false;
                     if (screen == Screen.GAME) {
                         if (p1Rect.contains(x, y) && p1Pointer < 0) { p1Pointer = pid; pressP1 = true; return true; }
@@ -2022,7 +2079,7 @@ public class MainActivity extends Platform implements Net.Listener {
                             return true;
                         }
                     }
-                } else if (action == MotionEvent.ACTION_MOVE) {
+                } else if (action == MotionEvent.ACTION_MOVE && !trainPaused) {
                     for (int i = 0; i < e.getPointerCount(); i++) {
                         if (e.getPointerId(i) == joyPointer) {
                             float px = e.getX(i), py = e.getY(i);
@@ -2050,6 +2107,7 @@ public class MainActivity extends Platform implements Net.Listener {
         }
 
         private void handleButton(String id) {
+            if (trainPaused && !id.equals("retomarTreino") && !id.equals("sairjogo")) return;
             audio.click();
             switch (id) {
                 case "nome": editName(); break;
@@ -2094,6 +2152,8 @@ public class MainActivity extends Platform implements Net.Listener {
                     net.sendSet(myType, myReady);
                     break;
                 case "lutar": startTraining(); break;
+                case "pausarTreino": setTrainingPaused(true); break;
+                case "retomarTreino": setTrainingPaused(false); break;
                 case "treinoObstaculos":
                     if (screen == Screen.TRAIN_SETUP) trainObstacles = !trainObstacles;
                     break;
