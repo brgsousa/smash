@@ -6,8 +6,8 @@ import java.util.Random;
 
 /** Simulação autoritativa do S.M.A.S.H. (roda no host; no treino, no próprio aparelho). */
 public class Game {
-    public static final String VERSION = "2.0";
-    public static final int VERSION_CODE = 11;
+    public static final String VERSION = "2.1";
+    public static final int VERSION_CODE = 12;
     public static final float ARENA_W = 1600f, ARENA_H = 1000f, WALL = 52f;
     public static final int MAX_PLAYERS = 4;
 
@@ -23,12 +23,27 @@ public class Game {
     // Tipos de robo: nome, vida, velocidade, massa, raio
     public static final String[] TYPE_NAMES = {"TRITURADOR", "MARTELO", "LANÇADOR", "TESLA"};
     public static final String[] TYPE_DESC = {
-        "Serra frontal + Turbo", "Martelo giratório + Onda de choque",
+        "Serra frontal + Turbo", "Martelada frontal + Onda de choque",
         "Míssil teleguiado + Mina terrestre", "Arco elétrico + Pulso EMP"};
     public static final String[][] POWER_NAMES = {
         {"SERRA", "TURBO"}, {"MARTELO", "ONDA"}, {"MÍSSIL", "MINA"}, {"ARCO", "EMP"}};
     public static final float ARC_RADIUS = 330f, CHAIN_RADIUS = 260f, EMP_RADIUS = 270f;
-    public static final float HAMMER_RADIUS = 175f;
+    // A cabeça desce sobre uma área curta à frente, não ao redor do robô.
+    public static final float HAMMER_REACH = 100f, HAMMER_RADIUS = 29f;
+    public static final float HAMMER_IMPACT = .38f, HAMMER_DURATION = .88f;
+    public static final float HAMMER_DAMAGE = 48f;
+    public static float hammerPitch(float age) {
+        float rest = 1.43f, raised = 1.75f, down = -.32f;
+        if (age < 0 || age >= HAMMER_DURATION) return rest;
+        if (age < .17f) return rest + (raised-rest)*smooth(age/.17f);
+        if (age < HAMMER_IMPACT) {
+            float t = (age-.17f)/(HAMMER_IMPACT-.17f);
+            return raised+(down-raised)*t*t;
+        }
+        if (age < .48f) return down;
+        return down+(rest-down)*smooth((age-.48f)/(HAMMER_DURATION-.48f));
+    }
+    private static float smooth(float t) { return t*t*(3f-2f*t); }
     public static final float[] TYPE_HP = {125f, 150f, 105f, 110f};
     public static final float[] TYPE_SPEED = {355f, 295f, 335f, 345f};
     public static final float[] TYPE_MASS = {1.1f, 1.5f, 1.0f, 1.0f};
@@ -59,6 +74,7 @@ public class Game {
         public boolean alive = true;
         public float cd1, cd2;                    // segundos restantes
         public float sawTime, shieldTime, stunTime, hitFlash;
+        public float hammerAge = -1f; // estado autoritativo da animação
         public float jx, jy;                      // input atual
         public boolean wantP1, wantP2;
         public float aiThink, aiTx, aiTy;
@@ -335,6 +351,9 @@ public class Game {
         }
         if (phase == PH_ROUND_END) {
             updateProjectiles(dt); updateRobots(dt, false);
+            for (Robot r : robots) if (r != null && r.hammerAge >= 0) {
+                r.hammerAge += dt; if (r.hammerAge >= HAMMER_DURATION) r.hammerAge = -1;
+            }
             phaseTimer -= dt;
             if (phaseTimer <= 0f) {
                 int[] wins = new int[MAX_PLAYERS];
@@ -377,6 +396,7 @@ public class Game {
                 r.rx = r.x; r.ry = r.y;
             }
         }
+        updateHammers(dt);
         sawDamage(dt);
         updateProjectiles(dt);
         updateMines(dt);
@@ -393,7 +413,7 @@ public class Game {
     private void updateRobots(float dt, boolean control) {
         for (Robot r : robots) {
             if (r == null || !r.alive) continue;
-            if (control && r.stunTime <= 0) {
+            if (control && r.stunTime <= 0 && (r.hammerAge < 0 || r.hammerAge >= HAMMER_IMPACT)) {
                 float mag = (float) Math.hypot(r.jx, r.jy);
                 if (mag > 0.12f) {
                     float target = (float) Math.atan2(r.jy, r.jx);
@@ -520,6 +540,32 @@ public class Game {
         }
     }
 
+    private void updateHammers(float dt) {
+        for (Robot r : robots) {
+            if (r == null || !r.alive || r.hammerAge < 0) continue;
+            float before = r.hammerAge;
+            if (before < HAMMER_IMPACT && r.stunTime > 0) {
+                r.hammerAge = -1; continue;
+            }
+            r.hammerAge += dt;
+            if (before < HAMMER_IMPACT && r.hammerAge >= HAMMER_IMPACT) {
+                float dx = (float)Math.cos(r.angle), dy = (float)Math.sin(r.angle);
+                float hx = r.x+dx*HAMMER_REACH, hy = r.y+dy*HAMMER_REACH;
+                emit(EV_HAMMER,hx,hy,r.angle,r.slot);
+                for (Robot o : robots) {
+                    if (o == null || !o.alive || o == r) continue;
+                    float forward=(o.x-r.x)*dx+(o.y-r.y)*dy;
+                    if (forward < 48f || Math.hypot(o.x-hx,o.y-hy) > o.radius()+HAMMER_RADIUS) continue;
+                    float hp = o.hp;
+                    damage(o,HAMMER_DAMAGE,r.slot);
+                    o.vx += dx*390f/TYPE_MASS[o.type]; o.vy += dy*390f/TYPE_MASS[o.type];
+                    emit(EV_DAMAGE,o.x,o.y-50,hp-o.hp,o.slot);
+                }
+            }
+            if (r.hammerAge >= HAMMER_DURATION) r.hammerAge = -1;
+        }
+    }
+
     private void sawDamage(float dt) {
         for (Robot r : robots) {
             if (r == null || !r.alive || r.sawTime <= 0) continue;
@@ -563,18 +609,10 @@ public class Game {
                 break;
             case 1: // MARTELO
                 if (which == 1) {
-                    r.cd1 = CD1[1]; emit(EV_HAMMER, r.x, r.y, r.angle, r.slot);
-                    for (Robot o : robots) {
-                        if (o == null || !o.alive || o == r) continue;
-                        float d = (float) Math.hypot(o.x - r.x, o.y - r.y);
-                        if (d < HAMMER_RADIUS) {
-                            float dmg = 17f * (1f - d / 260f);
-                            damage(o, dmg, r.slot);
-                            float nx = (o.x - r.x) / Math.max(1, d), ny = (o.y - r.y) / Math.max(1, d);
-                            o.vx += nx * 560f / TYPE_MASS[o.type]; o.vy += ny * 560f / TYPE_MASS[o.type];
-                            emit(EV_DAMAGE, o.x, o.y - 50, dmg, o.slot);
-                        }
-                    }
+                    r.cd1 = CD1[1];
+                    r.hammerAge = 0f;
+                    // Compromete a direção do golpe durante a preparação.
+                    r.vx *= .42f; r.vy *= .42f;
                 } else {
                     r.cd2 = CD2[1]; emit(EV_WAVE, r.x, r.y, 0, r.slot);
                     for (Robot o : robots) {
@@ -746,7 +784,11 @@ public class Game {
                 boolean use = false;
                 switch (r.type) {
                     case 0: use = dist < 240f; break;
-                    case 1: use = dist < 165f; break;
+                    case 1:
+                        float fx = (float)Math.cos(r.angle), fy = (float)Math.sin(r.angle);
+                        use = dist < 165f && dx*fx+dy*fy > 55f
+                            && Math.hypot(dx-fx*HAMMER_REACH,dy-fy*HAMMER_REACH) < 67f;
+                        break;
                     case 2: use = dist > 260f && dist < 900f; break;
                     case 3: use = dist < 320f; break;
                 }

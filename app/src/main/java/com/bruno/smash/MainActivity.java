@@ -34,7 +34,7 @@ public class MainActivity extends Platform implements Net.Listener {
     private int myType = 0;
     private boolean myReady = false;
     private int trainBots = 3;
-    private boolean trainObstacles = false;
+    private boolean trainObstacles = true;
     private Game.BotDifficulty trainDifficulty = Game.BotDifficulty.MEDIUM;
     private final List<Net.Room> rooms = new ArrayList<>();
     private String statusMsg = "";
@@ -651,7 +651,7 @@ public class MainActivity extends Platform implements Net.Listener {
         private final List<FloatText> floatTexts = new ArrayList<>();
         private final List<Wreck> wrecks = new ArrayList<>();
         private final boolean[] prevAlive = new boolean[Game.MAX_PLAYERS];
-        private static final float HAMMER_DURATION = 0.48f;
+        private static final float HAMMER_FX_DURATION = .40f;
         private final Bitmap[] hammerBases = new Bitmap[Game.MAX_PLAYERS];
         private final Paint hammerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Game.Event[] hammerHits = new Game.Event[Game.MAX_PLAYERS];
@@ -698,7 +698,8 @@ public class MainActivity extends Platform implements Net.Listener {
                         if (e.slot >= 0 && e.slot < Game.MAX_PLAYERS) {
                             hammerHits[e.slot] = e;
                             hammerAge[e.slot] = 0;
-                            shake = Math.min(22f, shake + 5f);
+                            spawnSparks(e.x, e.y, 22, 0xFFFFD077);
+                            shake = Math.min(22f, shake + 10f);
                         }
                         break;
                     case Game.EV_WAVE: spawnRing(e.x, e.y, 0xFFFFAA33); break;
@@ -753,7 +754,7 @@ public class MainActivity extends Platform implements Net.Listener {
             for (int i = 0; i < hammerHits.length; i++) {
                 if (hammerHits[i] == null) continue;
                 hammerAge[i] += dt;
-                if (screen != Screen.GAME || game.round != wreckRound || hammerAge[i] >= HAMMER_DURATION)
+                if (screen != Screen.GAME || game.round != wreckRound || hammerAge[i] >= HAMMER_FX_DURATION)
                     hammerHits[i] = null;
             }
             // destroços: limpa ao sair do jogo ou virar o round; reserva para
@@ -1016,7 +1017,7 @@ public class MainActivity extends Platform implements Net.Listener {
             float cy;
             switch (screen) {
                 case LOBBY: cy = h * 0.745f; break;      // entre jogadores e INICIAR
-                case TRAIN_SETUP: cy = h * 0.825f; break; // entre dificuldade e LUTAR
+                case TRAIN_SETUP: cy = h * 0.838f; break; // entre dificuldade e LUTAR
                 case GAME: cy = h * 0.158f; break;        // abaixo do placar do HUD
                 default: cy = h * 0.042f; break;          // topo, acima dos títulos
             }
@@ -1123,7 +1124,7 @@ public class MainActivity extends Platform implements Net.Listener {
             button(c,"nome","OPERADOR  /  "+playerName+"  ✎",mid,h*.385f,bw,bh*.82f,0xFF2A4A7F,true);
             button(c,"criar","CRIAR PARTIDA  ›",mid,h*.500f,bw,bh,0xFFC22E2E,true);
             button(c,"procurar","ENTRAR EM PARTIDA NA REDE",mid,h*.615f,bw,bh,0xFF1E6FB8,true);
-            button(c,"treino","TREINO CONTRA IA",mid,h*.730f,bw,bh,0xFF2E8B4F,true);
+            button(c,"treino","CENTRO DE TREINAMENTO  /  IA",mid,h*.730f,bw,bh,0xFF2E8B4F,true);
             button(c,"pontuacao","RANKING  /  "+score.winsOf(myId)+" VITÓRIAS",mid,h*.845f,bw,bh,0xFF8A6D1F,true);
             button(c,"mudo",audio.muted ? "SOM: OFF" : "SOM: ON",w*.115f,h*.951f,w*.20f,bh*.65f,0xFF444B5A,true);
             uiLabel(c,"v"+Game.VERSION+"  /  IP "+displayedIp()+"   •   MESMA WI-FI E VERSÃO",w*.963f,h*.965f,h*.027f,w*.70f,UI_MUTED,Paint.Align.RIGHT,false);
@@ -1217,32 +1218,67 @@ public class MainActivity extends Platform implements Net.Listener {
             }
         }
 
+        private void drawTrainingControls(Canvas c, int w, int h) {
+            // Linha de arena: quantidade de bots e um interruptor, não botões de dificuldade.
+            uiPanel(c,new RectF(w*.0225f,h*.610f,w*.477f,h*.712f),h*.009f,h*.002f,UI_PANEL,UI_EDGE);
+            uiLabel(c,"ADVERSÁRIOS",w*.249f,h*.638f,h*.022f,w*.25f,UI_MUTED,Paint.Align.CENTER,true);
+            uiLabel(c,Integer.toString(trainBots),w*.249f,h*.691f,h*.047f,w*.14f,UI_INK,Paint.Align.CENTER,true);
+            button(c,"bots-","−",w*.075f,h*.661f,w*.080f,h*.077f,0xFF444B5A,trainBots>1);
+            button(c,"bots+","+",w*.424f,h*.661f,w*.080f,h*.077f,0xFF444B5A,trainBots<3);
+
+            RectF obstacleCard = new RectF(w*.495f,h*.610f,w*.9775f,h*.712f);
+            uiPanel(c,obstacleCard,h*.009f,h*.002f,UI_PANEL,UI_EDGE);
+            uiLabel(c,"OBSTÁCULOS DA ARENA",w*.514f,h*.648f,h*.027f,w*.33f,UI_INK,Paint.Align.LEFT,true);
+            uiLabel(c,trainObstacles?"ATIVADOS":"DESATIVADOS",w*.514f,h*.687f,h*.022f,w*.31f,
+                trainObstacles?UI_TEAL:UI_MUTED,Paint.Align.LEFT,true);
+            float switchR=h*.026f, switchCX=w*.91f, switchY=h*.661f;
+            RectF toggle=new RectF(switchCX-switchR*1.8f,switchY-switchR,
+                switchCX+switchR*1.8f,switchY+switchR);
+            uiPanel(c,toggle,switchR,h*.002f,trainObstacles?0xFF28685D:0xFF263942,
+                trainObstacles?UI_TEAL:UI_EDGE);
+            paint.setColor(trainObstacles?UI_TEAL:UI_MUTED);
+            c.drawCircle(switchCX+(trainObstacles?1f:-1f)*switchR*.80f,switchY,switchR*.73f,paint);
+            btnRects.add(obstacleCard); btnIds.add("treinoObstaculos");
+
+            // Seletor segmentado: os três níveis compartilham o mesmo trilho e
+            // o destaque âmbar diferencia a dificuldade do interruptor verde da arena.
+            RectF difficultyCard=new RectF(w*.0225f,h*.724f,w*.9775f,h*.817f);
+            uiPanel(c,difficultyCard,h*.009f,h*.002f,UI_PANEL,UI_EDGE);
+            uiLabel(c,"DIFICULDADE",w*.045f,h*.766f,h*.032f,w*.205f,UI_INK,Paint.Align.LEFT,true);
+            uiLabel(c,"INTELIGÊNCIA DOS BOTS",w*.045f,h*.797f,h*.019f,w*.205f,UI_MUTED,Paint.Align.LEFT,false);
+            float left=w*.275f,right=w*.958f,top=h*.737f,bottom=h*.804f;
+            uiPanel(c,new RectF(left,top,right,bottom),h*.014f,h*.002f,0xFF0B1820,UI_EDGE);
+            Game.BotDifficulty[] levels=Game.BotDifficulty.values();
+            float segmentW=(right-left)/levels.length;
+            for(int i=0;i<levels.length;i++){
+                Game.BotDifficulty level=levels[i];
+                boolean selected=trainDifficulty==level;
+                float x=left+i*segmentW, mid=x+segmentW*.5f;
+                if (selected) uiPanel(c,new RectF(x+h*.004f,top+h*.004f,x+segmentW-h*.004f,bottom-h*.004f),
+                    h*.010f,0,UI_ORANGE,0);
+                else if(i>0 && trainDifficulty!=levels[i-1])
+                    uiLine(c,x,top+h*.012f,x,bottom-h*.012f,h*.002f,UI_EDGE);
+                uiLabel(c,level.label,mid,h*.781f,h*.036f,segmentW-h*.014f,selected?0xFF102129:UI_MUTED,
+                    Paint.Align.CENTER,true);
+                btnRects.add(new RectF(x,h*.724f,x+segmentW,h*.817f));
+                btnIds.add("dificuldade"+i);
+            }
+        }
+
         private void drawLobby(Canvas c, int w, int h, boolean training) {
             menuBackground(c,w,h);
             boolean prep=!training && game.phase==Game.PH_PREP;
             int prepSeg=Math.max(0,(int)Math.ceil(game.phaseTimer));
-            String title=prep?"PREPARAÇÃO  /  "+prepSeg+"s":training?"ESCOLHA SEU ROBÔ":net.isHost?"SUA SALA  /  HOST":"SALA DE COMBATE";
+            String title=prep?"PREPARAÇÃO  /  "+prepSeg+"s":training?"CENTRO DE TREINAMENTO":net.isHost?"SUA SALA  /  HOST":"SALA DE COMBATE";
             String detail=prep?(myReady?"Pronto! Aguardando todos os jogadores.":"Selecione um robô e toque em ACEITAR E ENTRAR."):
-                training?"Treino contra IA  •  Configure os adversários e a arena":
+                training?"Escolha seu robô  •  Configure os adversários e a arena":
                 net.isHost?"IP da sala: "+displayedIp()+"  •  Seus amigos devem procurar partidas na mesma Wi-Fi":
                 "Escolha seu robô e toque em PRONTO. O host começa a partida.";
             menuHeading(c,w,h,title,detail,prep && prepSeg<=3?UI_ORANGE:UI_INK);
             if(prep) uiBar(c,w*.15f,h*.168f,w*.70f,h*.014f,game.phaseTimer/Game.PREP_SECONDS,prepSeg<=3?UI_ORANGE:UI_TEAL);
             drawRobotCards(c,w,h,h*.19f);
             if(training) {
-                uiPanel(c,new RectF(w*.0225f,h*.61f,w*.446f,h*.716f),h*.009f,h*.002f,UI_PANEL,UI_EDGE);
-                uiLabel(c,"ADVERSÁRIOS  /  "+trainBots,w*.23f,h*.677f,h*.033f,w*.23f,UI_INK,Paint.Align.CENTER,true);
-                button(c,"bots-","−",w*.07f,h*.665f,w*.08f,h*.085f,0xFF444B5A,trainBots>1);
-                button(c,"bots+","+",w*.39f,h*.665f,w*.08f,h*.085f,0xFF444B5A,trainBots<3);
-                button(c,"treinoObstaculos",trainObstacles?"OBSTÁCULOS  /  ON":"OBSTÁCULOS  /  OFF",
-                    w*.72f,h*.665f,w*.43f,h*.085f,trainObstacles?0xFF24744A:0xFF36567C,true);
-                uiLabel(c,"DIFICULDADE",w*.0225f,h*.777f,h*.029f,w*.20f,UI_MUTED,Paint.Align.LEFT,true);
-                Game.BotDifficulty[] levels=Game.BotDifficulty.values();
-                for(int i=0;i<levels.length;i++){
-                    Game.BotDifficulty level=levels[i];boolean selected=trainDifficulty==level;
-                    button(c,"dificuldade"+i,level.label+(selected?"  ✓":""),w*(.365f+.247f*i),h*.765f,w*.216f,h*.085f,
-                        selected?0xFF24744A:0xFF36567C,true);
-                }
+                drawTrainingControls(c,w,h);
                 button(c,"lutar","LUTAR  ›",w*.5f,h*.905f,w*.36f,h*.11f,0xFFC22E2E,true);
                 button(c,"voltar","‹  VOLTAR",w*.13f,h*.905f,w*.20f,h*.10f,0xFF444B5A,true);
             } else {
@@ -1421,14 +1457,12 @@ public class MainActivity extends Platform implements Net.Listener {
             if(shake > 0.3f) {
                 ox+=(rnd.nextFloat()-.5f)*shake; oy+=(rnd.nextFloat()-.5f)*shake;
             }
-            float[] hammer=new float[Game.MAX_PLAYERS];
-            for(int i=0;i<hammer.length;i++) hammer[i]=hammerHits[i]!=null?hammerAge[i]:-1;
             float[] wreckData=new float[wrecks.size()*6]; int idx=0;
             for(Wreck wk:wrecks) {
                 wreckData[idx++]=wk.x;wreckData[idx++]=wk.y;wreckData[idx++]=wk.angle;
                 wreckData[idx++]=wk.type;wreckData[idx++]=corSlot(wk.slot);wreckData[idx++]=wk.life;
             }
-            boolean gpu=drawArena3D(new ArenaScene(game,w,h,scale,ox,oy,timeSec,hammer,wreckData));
+            boolean gpu=drawArena3D(new ArenaScene(game,w,h,scale,ox,oy,timeSec,wreckData));
             if(!gpu) c.drawColor(0xFF070B12);
             c.save();
             c.translate(ox, oy);
@@ -1537,14 +1571,14 @@ public class MainActivity extends Platform implements Net.Listener {
         private void drawMine(Canvas c, Game.Mine m) {
             paint.setColor(0x55000000);
             c.drawOval(new RectF(m.x - 26, m.y - 14, m.x + 26, m.y + 18), paint);
-            paint.setColor(0xFF3C414B);
+            paint.setColor(Game.SLOT_COLORS[corSlot(m.owner)]);
             c.drawCircle(m.x, m.y, 24, paint);
             paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(4);
             paint.setColor(Game.SLOT_COLORS[corSlot(m.owner)]);
             c.drawCircle(m.x, m.y, 24, paint);
             paint.setStyle(Paint.Style.FILL);
             boolean blink = m.armTime <= 0 && ((int) (timeSec * 4) % 2 == 0);
-            paint.setColor(blink ? 0xFFFF2222 : 0xFF771111);
+            paint.setColor(blink ? 0xFFF2F5F9 : 0xFF232B34);
             c.drawCircle(m.x, m.y, 8, paint);
         }
 
@@ -1606,68 +1640,39 @@ public class MainActivity extends Platform implements Net.Listener {
             paint.setAlpha(255);
         }
 
-        // O dano é instantâneo. O limite permanece no ponto registrado pelo host.
+        // Efeito curto apenas no ponto frontal em que a cabeça atingiu o piso.
         private void drawHammerImpact(Canvas c, Game.Event hit) {
-            float t = hammerAge[hit.slot] / HAMMER_DURATION;
-            float fade = Math.min(1f, (1f - t) * 2.5f);
-            float radius = Game.HAMMER_RADIUS;
+            float t = hammerAge[hit.slot] / HAMMER_FX_DURATION;
+            float fade = Math.max(0f,1f-t);
             Paint p = hammerPaint;
-            c.save();
-            c.translate(hit.x, hit.y);
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(0xFFFF7800);
-            p.setAlpha((int) ((54 + 65 * Math.max(0f, 1 - t * 5)) * fade));
-            c.drawCircle(0, 0, radius, p);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(10);
-            p.setColor(0xFF762400);
-            p.setAlpha((int) (200 * fade));
-            c.drawCircle(0, 0, radius, p);
-            p.setStrokeWidth(5);
-            p.setColor(0xFFFFE163);
-            p.setAlpha((int) (255 * fade));
-            c.drawCircle(0, 0, radius, p);
-            for (int i = 0; i < 12; i++) {
-                c.drawLine(radius - 14, 0, radius, 0, p);
-                c.rotate(30);
-            }
-            c.restore();
+            c.save(); c.translate(hit.x,hit.y);
+            p.setStyle(Paint.Style.FILL); p.setColor(0xFFFFA632);
+            p.setAlpha((int)(110*fade));
+            c.drawCircle(0,0,Game.HAMMER_RADIUS,p);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(5);
+            p.setColor(0xFFFFDF9A); p.setAlpha((int)(255*fade));
+            c.drawCircle(0,0,Game.HAMMER_RADIUS+24*t,p);
+            p.setStyle(Paint.Style.FILL); p.setAlpha(255); c.restore();
         }
 
+        // Projeção superior do mesmo movimento vertical no fallback Canvas.
         private void drawHammer(Canvas c, Game.Robot r) {
-            float t = hammerAge[r.slot] / HAMMER_DURATION;
-            float extension = Math.min(1f, Math.min(t * 6, (1 - t) * 5));
-            float length = 65 + (Game.HAMMER_RADIUS - 85) * extension;
+            float pitch = Game.hammerPitch(r.hammerAge);
+            float length = 105f*(float)Math.cos(pitch);
+            float height = 48f+105f*(float)Math.sin(pitch);
             Paint p = hammerPaint;
             c.save();
-            c.rotate(45 + 360 * t * t * (3 - 2 * t));
-            // Rastro da cabeça, em coordenadas locais do braço.
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(32);
-            p.setColor(0xFFFFA000);
-            p.setAlpha((int) (120 * extension));
-            c.drawArc(-length, -length, length, length, -100, 100, false, p);
-            p.setStrokeWidth(5);
-            p.setColor(0xFFFFF2A0);
-            p.setAlpha((int) (235 * extension));
-            c.drawArc(-length, -length, length, length, -75, 75, false, p);
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(0xFF20232B);
-            c.drawRect(0, -9, length, 9, p);
-            c.drawCircle(0, 0, 13, p);
+            p.setStyle(Paint.Style.FILL); p.setAlpha(255);
+            p.setColor(0xFF252D37);
+            c.drawLine(0,0,length,0,p);
             p.setColor(0xFFADB6C1);
-            c.drawRect(0, -5, length, 5, p);
-            c.drawCircle(0, 0, 9, p);
-            c.translate(length, 0);
-            p.setColor(0xFF20232B);
-            c.drawRoundRect(-18, -32, 18, 32, 5, 5, p);
-            p.setColor(0xFF9BA6B4);
-            c.drawRect(-14, -28, 14, 28, p);
-            p.setColor(Game.SLOT_COLORS[r.slot]);
-            c.drawRect(-14, -28, 14, -14, p);
-            c.drawRect(-14, 14, 14, 28, p);
-            p.setColor(0xFFFFEEA0);
-            c.drawRect(-14, 24, 14, 28, p);
+            p.setStrokeWidth(10); c.drawLine(0,0,length,0,p);
+            c.translate(length,0);
+            p.setColor(0x55232F3A);
+            c.drawRoundRect(-16+height*.08f,-29+height*.08f,16+height*.08f,29+height*.08f,4,4,p);
+            p.setColor(0xFF252D37); c.drawRoundRect(-16,-29,16,29,5,5,p);
+            p.setColor(Game.SLOT_COLORS[r.slot]); c.drawRoundRect(-12,-25,12,25,4,4,p);
+            p.setColor(0xFFBAC9D6); c.drawRect(-8,-20,8,20,p);
             c.restore();
         }
 
@@ -1687,7 +1692,7 @@ public class MainActivity extends Platform implements Net.Listener {
             paint.setColor(0x66000000);
             c.drawOval(new RectF(r.rx - 52, r.ry - 30, r.rx + 58, r.ry + 56), paint);
             Bitmap s = sprites[r.type * 4 + r.slot];
-            boolean swinging = r.type == 1 && hammerHits[r.slot] != null;
+            boolean swinging = r.type == 1;
             if (swinging) s = hammerBases[r.slot];
             float size = 160f;
             c.save();
@@ -2050,7 +2055,11 @@ public class MainActivity extends Platform implements Net.Listener {
                 case "nome": editName(); break;
                 case "criar": createRoom(); break;
                 case "procurar": openScan(); break;
-                case "treino": screen = Screen.TRAIN_SETUP; break;
+                case "treino":
+                    // Nova sessão começa com obstáculos ligados; revanche conserva as escolhas.
+                    trainObstacles = true;
+                    screen = Screen.TRAIN_SETUP;
+                    break;
                 case "pontuacao": screen = Screen.SCORE; break;
                 case "rescan": if (requestAddress()) break; rooms.clear(); net.scanRooms(); setStatus("Procurando salas na rede local..."); break;
                 case "voltar": case "sairjogo": leaveToMenu(); break;
