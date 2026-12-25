@@ -27,7 +27,7 @@ abstract class Platform {
     abstract void pauseGame();
     abstract void closeGame();
     abstract boolean back();
-    abstract void controls(float x,float y,boolean first,boolean second,boolean third);
+    abstract void controls(float x,float y,boolean first,boolean second);
     abstract void confirmarNome(String nome,boolean primeiraVez);
 
     public static void main(String[] args) {
@@ -105,7 +105,7 @@ abstract class Platform {
                     if (key == KeyEvent.VK_ESCAPE) {
                         held.clear();
                         if (!app.back()) app.exit();
-                    } else send(key == KeyEvent.VK_J,key == KeyEvent.VK_K,key == KeyEvent.VK_L);
+                    } else send(key == KeyEvent.VK_J,key == KeyEvent.VK_K);
                 }
                 @Override public void keyReleased(KeyEvent e) {
                     held.remove(e.getKeyCode());
@@ -122,12 +122,11 @@ abstract class Platform {
             });
         }
         private int down(int code) { return held.contains(code) ? 1 : 0; }
-        private void send(boolean first,boolean second) { send(first,second,false); }
-        private void send(boolean first,boolean second,boolean third) {
+        private void send(boolean first,boolean second) {
             int x = down(KeyEvent.VK_D)-down(KeyEvent.VK_A);
             int y = down(KeyEvent.VK_S)-down(KeyEvent.VK_W);
             float len = (float)Math.max(1,Math.hypot(x,y));
-            app.controls(x/len,y/len,first,second,third);
+            app.controls(x/len,y/len,first,second);
         }
         boolean onTouchEvent(MotionEvent e) { return false; }
         protected void onDraw(Canvas c) {}

@@ -226,17 +226,15 @@ public class DesktopRegression {
             click(.5,.57,1);
             check(!(boolean)get("trainPaused"),"continuar");
             practice.phase=Game.PH_FIGHT;
-            for(int type=0;type<4;type++) {
+            int savedType=practice.robots[0].type;
+            for(int type=0;type<Game.TYPE_NAMES.length;type++){
+                check(Game.POWER_NAMES[type].length==2,"dois poderes para "+Game.TYPE_NAMES[type]);
                 practice.robots[0].type=type;
-                render("tres-poderes-"+type);
+                render("dois-poderes-"+type);
             }
-            practice.robots[0].type=1;
+            practice.robots[0].type=savedType;
             key(KeyEvent.VK_L);
-            check((boolean)get("pressP3"),"tecla L ativa terceiro poder");
-            practice.setInput(0,0,0,false,false,true);
-            practice.update(.02f);
-            check(practice.timeStopped() && practice.timeStopOwner==0,"tempo congelado no treino");
-            render("tempo-parado");
+            check(!(boolean)get("pressP1") && !(boolean)get("pressP2"),"L não ativa poder");
             practice.robots[0].cd1=2f;
             app.pauseGame(); // Android onPause / minimização
             check((boolean)get("trainPaused"),"pausa automática ao minimizar");

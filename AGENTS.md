@@ -3,7 +3,7 @@
 Jogo para Android e Windows x64 de combate de robôs em arena, visão de cima estilo GTA 2,
 multiplayer na LAN (Wi-Fi local), até 4 jogadores. Java puro, sem AndroidX,
 sem bibliotecas externas. Pacote `com.bruno.smash`, minSdk 24, targetSdk 34,
-landscape tela cheia. Versão atual: **2.5** (versionCode 16).
+landscape tela cheia. Versão atual: **2.6** (versionCode 17).
 
 ## Estrutura
 - Android e PC compilam os mesmos Game, Net, Score, Nickname e MainActivity.
@@ -46,7 +46,7 @@ landscape tela cheia. Versão atual: **2.5** (versionCode 16).
 - No Linux, `./build-windows.sh` gera o ZIP portátil para Windows com JRE.
   A opção `--jar` permite testar o desktop só com JDK 17+. Veja README.md.
 - VS Code: `Ctrl+Shift+B` executa `bash ./build-manual.sh` no Linux e gera
-  `smash-v2.5.apk` assinado com a chave oficial do Smash. Requer JDK 17+, `zip`
+  `smash-v2.6.apk` assinado com a chave oficial do Smash. Requer JDK 17+, `zip`
   e Android SDK (Build Tools 34.0.0 e plataforma Android 34).
 - Para releases Android, use **GitHub Actions: Android - APK assinado**, disparo
   manual na main; `publish_release=true` somente para versão inédita. Não acione
