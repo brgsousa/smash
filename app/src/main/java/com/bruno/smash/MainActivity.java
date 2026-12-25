@@ -64,7 +64,7 @@ public class MainActivity extends Platform implements Net.Listener {
 
     // input local
     private float joyX = 0, joyY = 0;
-    private boolean pressP1 = false, pressP2 = false;
+    private boolean pressP1 = false, pressP2 = false, pressP3 = false;
 
     @Override void initialize() {
         playerName = prefs.getString("nome", "Jogador");
@@ -129,12 +129,12 @@ public class MainActivity extends Platform implements Net.Listener {
 
     private void clearLocalControls() {
         joyX = joyY = 0;
-        pressP1 = pressP2 = false;
-        if (view != null) view.joyPointer = view.p1Pointer = view.p2Pointer = -1;
+        pressP1 = pressP2 = pressP3 = false;
+        if (view != null) view.joyPointer = view.p1Pointer = view.p2Pointer = view.p3Pointer = -1;
         if (game != null && game.training && game.robots[0] != null) {
             Game.Robot r = game.robots[0];
             r.jx = r.jy = 0;
-            r.wantP1 = r.wantP2 = false;
+            r.wantP1 = r.wantP2 = r.wantP3 = false;
         }
     }
 
@@ -159,7 +159,10 @@ public class MainActivity extends Platform implements Net.Listener {
         }
     }
 
-    void controls(float x, float y, boolean first, boolean second) {
+    void controls(float x,float y,boolean first,boolean second) {
+        controls(x,y,first,second,false);
+    }
+    void controls(float x, float y, boolean first, boolean second, boolean third) {
         synchronized (stateLock) {
             if (screen != Screen.GAME || trainPaused) return;
             joyX = x;
@@ -167,6 +170,7 @@ public class MainActivity extends Platform implements Net.Listener {
             if (game.phase == Game.PH_FIGHT) {
                 pressP1 |= first;
                 pressP2 |= second;
+                pressP3 |= third;
             }
         }
     }
@@ -525,8 +529,8 @@ public class MainActivity extends Platform implements Net.Listener {
                                         view.consumeEvents(true);
                                     }
                                 } else {
-                                    game.setInput(0, joyX, joyY, pressP1, pressP2);
-                                    pressP1 = false; pressP2 = false;
+                                    game.setInput(0, joyX, joyY, pressP1, pressP2, pressP3);
+                                    pressP1 = false; pressP2 = false; pressP3 = false;
                                     game.update(dt);
                                     netAcc += dt;
                                     if (!game.training && netAcc >= 0.04f) { // 25 Hz
@@ -546,8 +550,8 @@ public class MainActivity extends Platform implements Net.Listener {
                                 netAcc += dt;
                                 if (netAcc >= 0.04f) {
                                     netAcc = 0f;
-                                    net.sendInput(joyX, joyY, pressP1, pressP2);
-                                    pressP1 = false; pressP2 = false;
+                                    net.sendInput(joyX, joyY, pressP1, pressP2, pressP3);
+                                    pressP1 = false; pressP2 = false; pressP3 = false;
                                 }
                             } else if (screen == Screen.LOBBY && net.isHost && !game.training
                                     && game.phase == Game.PH_PREP) {
@@ -678,9 +682,9 @@ public class MainActivity extends Platform implements Net.Listener {
         private Bitmap arenaBmp, menuBmp;
         private final List<RectF> btnRects = new ArrayList<>();
         private final List<String> btnIds = new ArrayList<>();
-        private int joyPointer = -1, p1Pointer = -1, p2Pointer = -1;
+        private int joyPointer = -1, p1Pointer = -1, p2Pointer = -1, p3Pointer = -1;
         private float joyBaseX, joyBaseY, joyKnobX, joyKnobY;
-        private RectF p1Rect = new RectF(), p2Rect = new RectF();
+        private RectF p1Rect = new RectF(), p2Rect = new RectF(), p3Rect = new RectF();
         private float shake = 0f, timeSec = 0f;
         private String displayedIp;
         private long ipUpdatedAt;
@@ -736,9 +740,11 @@ public class MainActivity extends Platform implements Net.Listener {
             if (game.events.isEmpty()) return;
             List<Game.Event> evs = new ArrayList<>(game.events);
             game.events.clear();
-            Game.Event previousArc = null;
+            Game.Event previousArc = null, previousDrain = null;
             for (Game.Event e : evs) {
-                audio.playEvent(e.code);
+                int sound=e.code==Game.EV_VORTEX?Game.EV_WAVE:e.code==Game.EV_FORTRESS?Game.EV_EMP:
+                    e.code==Game.EV_BLINK?Game.EV_TURBO:e.code==Game.EV_DRAIN?Game.EV_TESLA:e.code;
+                if((e.code!=Game.EV_BLINK&&e.code!=Game.EV_DRAIN)||e.amount==0)audio.playEvent(sound);
                 switch (e.code) {
                     case Game.EV_EXPLOSION:
                         spawnExplosion(e.x, e.y, 90);
@@ -764,6 +770,19 @@ public class MainActivity extends Platform implements Net.Listener {
                         previousArc = e;
                         spawnSparks(e.x, e.y, 8, 0xFF99E6FF);
                         break;
+                    case Game.EV_VORTEX:
+                        pulses.add(new Pulse(e,null,Game.VORTEX_RADIUS));
+                        spawnVortex(e.x,e.y);break;
+                    case Game.EV_FORTRESS:
+                        spawnRing(e.x,e.y,0xFFFFD678);
+                        spawnSparks(e.x,e.y,34,0xFFFFD678);break;
+                    case Game.EV_BLINK:
+                        spawnRing(e.x,e.y,0xFFB79AFF);
+                        spawnSparks(e.x,e.y,32,0xFFCBB3FF);break;
+                    case Game.EV_DRAIN:
+                        if(e.amount==0){previousDrain=e;pulses.add(new Pulse(e,null,Game.DRAIN_RADIUS));}
+                        else if(previousDrain!=null)pulses.add(new Pulse(previousDrain,e,0));
+                        spawnSparks(e.x,e.y,20,0xFF4DFFA8);break;
                     case Game.EV_PICKUP_HEALTH:
                     case Game.EV_PICKUP_SHIELD: {
                         boolean heal=e.code==Game.EV_PICKUP_HEALTH;
@@ -915,6 +934,15 @@ public class MainActivity extends Platform implements Net.Listener {
             }
         }
 
+        private void spawnVortex(float x,float y) {
+            for(int i=0;i<52 && particles.size()<700;i++){
+                double a=i*Math.PI*2/52;
+                Particle p=new Particle();p.x=x+(float)Math.cos(a)*Game.VORTEX_RADIUS;
+                p.y=y+(float)Math.sin(a)*Game.VORTEX_RADIUS;
+                p.vx=-(float)Math.cos(a)*620;p.vy=-(float)Math.sin(a)*620;
+                p.maxLife=p.life=.50f;p.size=8;p.color=0xFFFF7B45;particles.add(p);
+            }
+        }
         private void spawnRing(float x, float y, int color) {
             for (int i = 0; i < 42 && particles.size() < 700; i++) {
                 Particle p = new Particle();
@@ -1273,7 +1301,8 @@ public class MainActivity extends Platform implements Net.Listener {
                     paint.setColor(0xFFFFFFFF);c.drawBitmap(portrait,null,new RectF(cx-size/2,cy-size/2,cx+size/2,cy+size/2),paint);
                 }
                 uiLabel(c,Game.TYPE_NAMES[t],cx,topY+cardH*.68f,h*.043f,cardW*.91f,UI_INK,Paint.Align.CENTER,true);
-                uiLabel(c,Game.TYPE_DESC[t],cx,topY+cardH*.795f,h*.025f,cardW*.90f,UI_MUTED,Paint.Align.CENTER,false);
+                uiLabel(c,Game.TYPE_DESC[t],cx,topY+cardH*.765f,h*.023f,cardW*.90f,UI_MUTED,Paint.Align.CENTER,false);
+                uiLabel(c,"★ "+Game.POWER_NAMES[t][2]+" · "+Game.SUPER_DESC[t],cx,topY+cardH*.835f,h*.023f,cardW*.93f,0xFFFFD785,Paint.Align.CENTER,true);
                 float barW=cardW*.38f, x1=left+cardW*.07f,x2=left+cardW*.55f;
                 uiLabel(c,"VIDA  "+(int)Game.TYPE_HP[t],x1,topY+cardH*.886f,h*.022f,barW,UI_MUTED,Paint.Align.LEFT,true);
                 uiLabel(c,"VEL  "+(int)Game.TYPE_SPEED[t],x2,topY+cardH*.886f,h*.022f,barW,UI_MUTED,Paint.Align.LEFT,true);
@@ -1416,7 +1445,7 @@ public class MainActivity extends Platform implements Net.Listener {
             if (pulse.age < 0 || pulse.radius == 0) return;
             float fade = Math.min(1, (0.65f - pulse.age) / 0.32f);
             float r = pulse.radius;
-            int color = pulse.hit.code == Game.EV_EMP ? 0xFFBA8AFF : 0xFF52E9FF;
+            int color = pulse.hit.code == Game.EV_VORTEX ? 0xFFFF8548 : pulse.hit.code==Game.EV_DRAIN?0xFF52FFA9 : pulse.hit.code == Game.EV_EMP ? 0xFFBA8AFF : 0xFF52E9FF;
             c.save();
             c.translate(pulse.hit.x, pulse.hit.y);
             fx.setStyle(Paint.Style.FILL);
@@ -1430,7 +1459,7 @@ public class MainActivity extends Platform implements Net.Listener {
             float progress = Math.min(1, pulse.age / 0.32f);
             fx.setAlpha((int)(180 * (1 - progress)));
             fx.setStrokeWidth(12);
-            c.drawCircle(0, 0, r * progress, fx);
+            c.drawCircle(0, 0, r * (pulse.hit.code==Game.EV_VORTEX?1-progress:progress), fx);
             fx.setColor(0xFFEFFFFF);
             fx.setAlpha((int)(230 * fade));
             fx.setStrokeWidth(4);
@@ -1452,7 +1481,7 @@ public class MainActivity extends Platform implements Net.Listener {
                 bolt.lineTo(length * i / 10, 14 * (float)Math.sin(3.5 * i + timeSec * 44));
             bolt.lineTo(length, 0);
             fx.setStyle(Paint.Style.STROKE);
-            fx.setColor(0xAA00A6FF);
+            fx.setColor(pulse.hit.code==Game.EV_DRAIN?0xAA22FF9B:0xAA00A6FF);
             fx.setStrokeWidth(15);
             c.drawPath(bolt, fx);
             fx.setColor(0xFFFFFFFF);
@@ -1977,15 +2006,20 @@ public class MainActivity extends Platform implements Net.Listener {
             float btnR = h * 0.105f;
             float p2x = w * 0.915f, p2y = h * 0.80f;
             float p1x = w * 0.775f, p1y = h * 0.865f;
+            float p3x=w*.875f, p3y=h*.535f;
             if (DESKTOP) {
-                p1x = p2x = w * 0.923f;
+                p1x = p2x = p3x = w * 0.923f;
                 p1y = h * 0.38f;
                 p2y = h * 0.66f;
+                p3y = h * 0.89f;
+                btnR=h*.095f;
             }
             p1Rect.set(p1x - btnR, p1y - btnR, p1x + btnR, p1y + btnR);
             p2Rect.set(p2x - btnR, p2y - btnR, p2x + btnR, p2y + btnR);
             drawPowerButton(c, p1x, p1y, btnR, 1, me, iPlay);
             drawPowerButton(c, p2x, p2y, btnR, 2, me, iPlay);
+            p3Rect.set(p3x-btnR,p3y-btnR,p3x+btnR,p3y+btnR);
+            drawPowerButton(c,p3x,p3y,btnR,3,me,iPlay);
             // minha vida
             if (me != null) {
                 float bw = w * 0.30f, bh = h * 0.035f, x = w / 2f - bw / 2, y = h * (DESKTOP ? 0.96f : 0.945f);
@@ -2008,12 +2042,12 @@ public class MainActivity extends Platform implements Net.Listener {
 
         private void drawPowerButton(Canvas c, float cx, float cy, float r, int which, Game.Robot me, boolean enabled) {
             String label = me != null ? Game.POWER_NAMES[me.type][which - 1] : ("PODER " + which);
-            float cd = me == null ? 0 : (which == 1 ? me.cd1 : me.cd2);
-            float cdMax = me == null ? 1 : (which == 1 ? Game.CD1[me.type] : Game.CD2[me.type]);
-            paint.setColor(cd > 0 ? 0xAA2A2F3A : (which == 1 ? 0xD9C22E2E : 0xD91E6FB8));
+            float cd = me == null ? 0 : (which == 1 ? me.cd1 : which==2?me.cd2:me.cd3);
+            float cdMax = me == null ? 1 : (which == 1 ? Game.CD1[me.type] : which==2?Game.CD2[me.type]:Game.CD3[me.type]);
+            paint.setColor(cd > 0 ? 0xAA2A2F3A : (which == 1 ? 0xD9C22E2E : which==2?0xD91E6FB8:0xEDA57019));
             c.drawCircle(cx, cy, r, paint);
             paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(4f);
-            paint.setColor(0xFFFFFFFF);
+            paint.setColor(which==3?0xFFFFDA84:0xFFFFFFFF);
             c.drawCircle(cx, cy, r, paint);
             if (cd > 0) {
                 paint.setColor(0xFFFFC93C);
@@ -2024,12 +2058,15 @@ public class MainActivity extends Platform implements Net.Listener {
             paint.setStyle(Paint.Style.FILL);
             textPaint.setTextAlign(Paint.Align.CENTER);
             textPaint.setTextSize(r * 0.34f);
+            float labelWidth=textPaint.measureText(label);
+            if(labelWidth>r*1.78f)textPaint.setTextSize(r*.34f*r*1.78f/labelWidth);
             textPaint.setColor(0xFFFFFFFF);
-            c.drawText(fitText(label, r * 1.9f), cx, cy + r * 0.12f, textPaint);
+            c.drawText(label, cx, cy + r * 0.12f, textPaint);
             if (DESKTOP) {
                 textPaint.setTextSize(r * 0.25f);
-                c.drawText(which == 1 ? "J / ESQ." : "K / DIR.", cx, cy - r * 0.33f, textPaint);
+                c.drawText(which == 1 ? "J / ESQ." : which==2?"K / DIR.":"L / SUPER", cx, cy - r * 0.33f, textPaint);
             }
+            if(which==3&&!DESKTOP){textPaint.setTextSize(r*.23f);textPaint.setColor(0xFFFFE7AE);c.drawText("★ SUPER",cx,cy-r*.34f,textPaint);}
             if (cd > 0) {
                 textPaint.setTextSize(r * 0.30f);
                 textPaint.setColor(0xFFFFE28A);
@@ -2153,6 +2190,7 @@ public class MainActivity extends Platform implements Net.Listener {
                     if (screen == Screen.GAME) {
                         if (p1Rect.contains(x, y) && p1Pointer < 0) { p1Pointer = pid; pressP1 = true; return true; }
                         if (p2Rect.contains(x, y) && p2Pointer < 0) { p2Pointer = pid; pressP2 = true; return true; }
+                        if (p3Rect.contains(x, y) && p3Pointer < 0) { p3Pointer = pid; pressP3=true;return true; }
                         if (x < w * 0.55f && joyPointer < 0) {
                             joyPointer = pid;
                             joyBaseX = x; joyBaseY = y; joyKnobX = x; joyKnobY = y;
@@ -2178,6 +2216,7 @@ public class MainActivity extends Platform implements Net.Listener {
                     if (pid == joyPointer) { joyPointer = -1; joyX = 0; joyY = 0; }
                     if (pid == p1Pointer) p1Pointer = -1;
                     if (pid == p2Pointer) p2Pointer = -1;
+                    if (pid == p3Pointer) p3Pointer = -1;
                 }
                 return true;
                 } catch (Throwable t) {

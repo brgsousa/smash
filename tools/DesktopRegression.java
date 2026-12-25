@@ -221,20 +221,20 @@ public class DesktopRegression {
         Thread.sleep(230);
         synchronized (get("stateLock")) {
             check(practice.phaseTimer==timer,"contagem regressiva congelada");
-            app.controls(1,0,true,true);
-            check((float)get("joyX")==0 && !(boolean)get("pressP1") && !(boolean)get("pressP2"),"entrada bloqueada durante pausa");
+            app.controls(1,0,true,true,true);
+            check((float)get("joyX")==0 && !(boolean)get("pressP1") && !(boolean)get("pressP2") && !(boolean)get("pressP3"),"entrada bloqueada durante pausa");
             click(.5,.57,1);
             check(!(boolean)get("trainPaused"),"continuar");
             practice.phase=Game.PH_FIGHT;
             int savedType=practice.robots[0].type;
             for(int type=0;type<Game.TYPE_NAMES.length;type++){
-                check(Game.POWER_NAMES[type].length==2,"dois poderes para "+Game.TYPE_NAMES[type]);
+                check(Game.POWER_NAMES[type].length==3,"três poderes para "+Game.TYPE_NAMES[type]);
                 practice.robots[0].type=type;
-                render("dois-poderes-"+type);
+                render("tres-poderes-"+type);
             }
             practice.robots[0].type=savedType;
             key(KeyEvent.VK_L);
-            check(!(boolean)get("pressP1") && !(boolean)get("pressP2"),"L não ativa poder");
+            check((boolean)get("pressP3") && !(boolean)get("pressP1") && !(boolean)get("pressP2"),"L ativa somente superpoder");
             practice.robots[0].cd1=2f;
             app.pauseGame(); // Android onPause / minimização
             check((boolean)get("trainPaused"),"pausa automática ao minimizar");
