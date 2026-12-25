@@ -501,7 +501,7 @@ public class Net {
             first = false;
             sb.append(bot.slot).append(",").append(bot.name).append(",").append(bot.type);
         }
-        sb.append("|").append(game.timeStopOwner).append(",").append(Math.round(game.timeStopLeft*1000));
+        sb.append("|").append(game.timeStopOwner).append(",").append(Math.round(game.timeStopLeft*1000)).append(",").append(Math.round(game.timeStopGrace*1000));
         return sb.toString();
     }
 
@@ -649,7 +649,7 @@ public class Net {
         // LOBBY|phase|seq|matchId,timer,obstaculos;slot,nome,tipo,pronto,ia,vitorias,conectado,idCelular,pontosTotal;...
         if (f.length < 5 || !acceptSeq(parseLong(f[3]))) return false;
         game.phase = parseInt(f[2]);
-        if (game.phase != Game.PH_FIGHT) { game.timeStopOwner=-1; game.timeStopLeft=0; }
+        if (game.phase != Game.PH_FIGHT) { game.timeStopOwner=-1; game.timeStopLeft=0; game.timeStopGrace=0; }
         String[] head = f[4].split(";", -1);
         if (head.length > 0) {
             String[] cab = head[0].split(",", -1);
@@ -797,13 +797,14 @@ public class Net {
                     game.powerups.add(new Game.Powerup(type,x,y,life));
             }
         }
-        game.timeStopOwner = -1; game.timeStopLeft = 0;
+        game.timeStopOwner = -1; game.timeStopLeft = 0; game.timeStopGrace = 0;
         if (game.phase == Game.PH_FIGHT && f.length > 19) {
             String[] ts = f[19].split(",",-1);
-            if (ts.length == 2) {
+            if (ts.length >= 2) {
+                if (ts.length >= 3) game.timeStopGrace=Math.max(0,Math.min(Game.TIME_STOP_GRACE,parseInt(ts[2])/1000f));
                 int owner = parseInt(ts[0]); float left = parseInt(ts[1])/1000f;
                 if (owner >= 0 && owner < Game.MAX_PLAYERS && left > 0 &&
-                        game.robots[owner] != null && game.robots[owner].alive && game.robots[owner].type == 2) {
+                        game.robots[owner] != null && game.robots[owner].alive) {
                     game.timeStopOwner=owner; game.timeStopLeft=Math.min(Game.TIME_STOP_DURATION,left);
                     for (Game.Robot robot : game.robots) if (game.frozen(robot)) {
                         robot.rx=robot.x; robot.ry=robot.y; robot.rangle=robot.angle;

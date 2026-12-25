@@ -226,8 +226,11 @@ public class DesktopRegression {
             click(.5,.57,1);
             check(!(boolean)get("trainPaused"),"continuar");
             practice.phase=Game.PH_FIGHT;
-            practice.robots[0].type=2;
-            render("lancador-tres-poderes");
+            for(int type=0;type<4;type++) {
+                practice.robots[0].type=type;
+                render("tres-poderes-"+type);
+            }
+            practice.robots[0].type=1;
             key(KeyEvent.VK_L);
             check((boolean)get("pressP3"),"tecla L ativa terceiro poder");
             practice.setInput(0,0,0,false,false,true);

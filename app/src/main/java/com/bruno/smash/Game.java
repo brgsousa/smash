@@ -6,8 +6,8 @@ import java.util.Random;
 
 /** Simulação autoritativa do S.M.A.S.H. (roda no host; no treino, no próprio aparelho). */
 public class Game {
-    public static final String VERSION = "2.4";
-    public static final int VERSION_CODE = 15;
+    public static final String VERSION = "2.5";
+    public static final int VERSION_CODE = 16;
     public static final float ARENA_W = 1600f, ARENA_H = 1000f, WALL = 52f;
     public static final int MAX_PLAYERS = 4;
 
@@ -23,18 +23,25 @@ public class Game {
     // Tipos de robo: nome, vida, velocidade, massa, raio
     public static final String[] TYPE_NAMES = {"TRITURADOR", "MARTELO", "LANÇADOR", "TESLA"};
     public static final String[] TYPE_DESC = {
-        "Serra frontal + Turbo", "Martelada frontal + Onda de choque",
-        "Míssil + Mina + Parar o tempo", "Arco elétrico + Pulso EMP"};
+        "Serra + Turbo + Tempo", "Martelo + Onda + Tempo",
+        "Míssil + Mina + Tempo", "Arco + EMP + Tempo"};
     public static final String[][] POWER_NAMES = {
-        {"SERRA", "TURBO"}, {"MARTELO", "ONDA"}, {"MÍSSIL", "MINA", "TEMPO"}, {"ARCO", "EMP"}};
-    // Terceiro poder exclusivo do Lançador. O tempo da arena é suspenso,
-    // sem suspender a rede, a partida ou o próprio Lançador.
+        {"SERRA", "TURBO", "TEMPO"}, {"MARTELO", "ONDA", "TEMPO"}, {"MÍSSIL", "MINA", "TEMPO"}, {"ARCO", "EMP", "TEMPO"}};
+    // Terceiro poder de todos os robôs. O tempo da arena é suspenso,
+    // sem suspender a rede, a partida ou o robô que o ativou.
     public static final float TIME_STOP_DURATION = 2.5f, TIME_STOP_COOLDOWN = 18f;
+    // Intervalo comum breve para impedir a paralisação em sequência de quatro robôs.
+    public static final float TIME_STOP_GRACE = 1.5f;
     public int timeStopOwner = -1;
-    public float timeStopLeft;
+    public float timeStopLeft, timeStopGrace;
     public boolean timeStopped() { return timeStopLeft > 0 && timeStopOwner >= 0; }
     public boolean frozen(Robot r) { return timeStopped() && r != null && r.slot != timeStopOwner; }
-    private void endTimeStop() { timeStopLeft = 0; timeStopOwner = -1; }
+    public boolean canStopTime() { return !timeStopped() && timeStopGrace <= 0; }
+    private void endTimeStop() {
+        if (timeStopped() || timeStopOwner >= 0) timeStopGrace = TIME_STOP_GRACE;
+        timeStopLeft = 0; timeStopOwner = -1;
+    }
+    private void resetTimeStop() { endTimeStop(); timeStopGrace = 0; }
     public static final float ARC_RADIUS = 330f, CHAIN_RADIUS = 260f, EMP_RADIUS = 270f;
     // A cabeça desce sobre uma área curta à frente, não ao redor do robô.
     public static final float HAMMER_REACH = 100f, HAMMER_RADIUS = 29f;
@@ -164,7 +171,7 @@ public class Game {
     public enum BotDifficulty {
         EASY("FÁCIL", .55f, .35f, 260f, .12f, .35f, .28f, .72f),
         MEDIUM("MÉDIO", .25f, .3f, 130f, .35f, .75f, .6f, 1f),
-        HARD("DIFÍCIL", .12f, .12f, 55f, .5f, .95f, .85f, 1f);
+        HARD("DIFÍCIL", .055f, .065f, 16f, .40f, 1f, .98f, 1f);
 
         public final String label;
         final float thinkMin, thinkVariation, aimError, prediction, power1Chance, power2Chance, movement;
@@ -267,7 +274,7 @@ public class Game {
     // ---------------- preparação de 15 s (v1.6, só multiplayer) ----------------
     /** INICIAR confirma o host e preserva os aceites dos convidados. */
     public void startPreparation() {
-        endTimeStop();
+        resetTimeStop();
         phase = PH_PREP;
         rankedMatch = false;
         phaseTimer = PREP_SECONDS;
@@ -346,7 +353,7 @@ public class Game {
     }
 
     public void startRound() {
-        endTimeStop();
+        resetTimeStop();
         round++;
         projectiles.clear(); mines.clear(); powerups.clear();
         powerupWait = powerupsEnabled ? randomPowerupWait() : 0;
@@ -398,7 +405,7 @@ public class Game {
         if (frozen(r)) return; // não enfileira poderes durante a suspensão
         if (p1) r.wantP1 = true;
         if (p2) r.wantP2 = true;
-        if (p3 && r.type == 2) r.wantP3 = true;
+        if (p3 && canStopTime()) r.wantP3 = true;
     }
 
     private void emit(int code, float x, float y, float amount, int slot) {
@@ -437,6 +444,7 @@ public class Game {
         }
         if (phase != PH_FIGHT) return;
 
+        if (timeStopGrace > 0) timeStopGrace = Math.max(0,timeStopGrace-dt);
         if (timeStopped() && (robots[timeStopOwner] == null || !robots[timeStopOwner].alive
                 || (timeStopLeft -= dt) <= 0)) endTimeStop();
 
@@ -452,14 +460,19 @@ public class Game {
             if (p != null && !p.connected && !p.ai) { r.jx = 0; r.jy = 0; }
         }
         // Resolve o novo poder antes de executar outros ataques neste quadro.
-        // Um único Lançador pode suspender o tempo; ninguém encadeia o efeito.
+        // Um único robô pode suspender o tempo. Em toques simultâneos, sorteia
+        // entre os elegíveis para que o slot do anfitrião não tenha prioridade.
+        Robot temporal = null; int eligible = 0;
         for (Robot r : robots) if (r != null && r.alive && r.wantP3) {
             r.wantP3 = false;
-            if (!timeStopped() && r.type == 2 && r.stunTime <= 0 && r.cd3 <= 0) {
-                timeStopOwner = r.slot; timeStopLeft = TIME_STOP_DURATION;
-                r.cd3 = TIME_STOP_COOLDOWN + dt;
-                emit(EV_TIME_STOP, r.x, r.y, TIME_STOP_DURATION, r.slot);
+            if (canStopTime() && r.stunTime <= 0 && r.cd3 <= 0) {
+                if (++eligible == 1 || rnd.nextInt(eligible) == 0) temporal = r;
             }
+        }
+        if (temporal != null) {
+            timeStopOwner = temporal.slot; timeStopLeft = TIME_STOP_DURATION;
+            temporal.cd3 = TIME_STOP_COOLDOWN + dt;
+            emit(EV_TIME_STOP, temporal.x, temporal.y, TIME_STOP_DURATION, temporal.slot);
         }
         for (Robot r : robots) {
             if (r == null || !r.alive) continue;
@@ -488,9 +501,11 @@ public class Game {
                 r.rx = r.x; r.ry = r.y;
             }
         }
+        // As armas corpo a corpo do dono do poder continuam funcionando.
+        // Objetos da arena permanecem suspensos em todos os casos.
+        updateHammers(dt);
+        sawDamage(dt);
         if (!timeStopped()) {
-            updateHammers(dt);
-            sawDamage(dt);
             updateProjectiles(dt);
             updateMines(dt);
         }
@@ -752,7 +767,7 @@ public class Game {
 
     private void updateHammers(float dt) {
         for (Robot r : robots) {
-            if (r == null || !r.alive || r.hammerAge < 0) continue;
+            if (r == null || !r.alive || frozen(r) || r.hammerAge < 0) continue;
             float before = r.hammerAge;
             if (before < HAMMER_IMPACT && r.stunTime > 0) {
                 r.hammerAge = -1; continue;
@@ -768,7 +783,7 @@ public class Game {
                     if (forward < 48f || Math.hypot(o.x-hx,o.y-hy) > o.radius()+HAMMER_RADIUS) continue;
                     float hp = o.hp;
                     damage(o,HAMMER_DAMAGE,r.slot);
-                    o.vx += dx*390f/TYPE_MASS[o.type]; o.vy += dy*390f/TYPE_MASS[o.type];
+                    if (!frozen(o)) { o.vx += dx*390f/TYPE_MASS[o.type]; o.vy += dy*390f/TYPE_MASS[o.type]; }
                     emit(EV_DAMAGE,o.x,o.y-50,hp-o.hp,o.slot);
                 }
             }
@@ -778,7 +793,7 @@ public class Game {
 
     private void sawDamage(float dt) {
         for (Robot r : robots) {
-            if (r == null || !r.alive || r.sawTime <= 0) continue;
+            if (r == null || !r.alive || frozen(r) || r.sawTime <= 0) continue;
             float fx = r.x + (float) Math.cos(r.angle) * 78f;
             float fy = r.y + (float) Math.sin(r.angle) * 78f;
             for (Robot o : robots) {
@@ -786,8 +801,10 @@ public class Game {
                 if (Math.hypot(o.x - fx, o.y - fy) < o.radius() + 34f) {
                     float dmg = 26f * dt;
                     damage(o, dmg, r.slot);
-                    o.vx += Math.cos(r.angle) * 260f * dt * 4f;
-                    o.vy += Math.sin(r.angle) * 260f * dt * 4f;
+                    if (!frozen(o)) {
+                        o.vx += Math.cos(r.angle) * 260f * dt * 4f;
+                        o.vy += Math.sin(r.angle) * 260f * dt * 4f;
+                    }
                     if (rnd.nextFloat() < dt * 14f) emit(EV_HIT, fx, fy, 2, o.slot);
                 }
             }
@@ -848,7 +865,7 @@ public class Game {
                             float dmg = 11f * (1f - d / 420f);
                             dmg = damageShown(o, dmg, r.slot);
                             float nx = (o.x - r.x) / Math.max(1, d), ny = (o.y - r.y) / Math.max(1, d);
-                            o.vx += nx * 680f / TYPE_MASS[o.type]; o.vy += ny * 680f / TYPE_MASS[o.type];
+                            if (!frozen(o)) { o.vx += nx * 680f / TYPE_MASS[o.type]; o.vy += ny * 680f / TYPE_MASS[o.type]; }
                             emit(EV_DAMAGE, o.x, o.y - 50, dmg, o.slot);
                         }
                     }
@@ -1015,27 +1032,52 @@ public class Game {
                     r.aiTx = r.x + (r.x - m.x) * 2f; r.aiTy = r.y + (r.y - m.y) * 2f;
                 }
             }
+            if (difficulty == BotDifficulty.HARD) {
+                // Planeja uma rota pelo lado seguro das rodas antes de acelerar.
+                planAroundSpikes(r);
+            }
             // poderes conforme distancia
             if (r.cd1 <= 0 && rnd.nextFloat() < difficulty.power1Chance) {
                 boolean use = false;
                 switch (r.type) {
-                    case 0: use = dist < 240f; break;
+                    case 0: use = dist < (difficulty == BotDifficulty.HARD ? 195f : 240f); break;
                     case 1:
                         float fx = (float)Math.cos(r.angle), fy = (float)Math.sin(r.angle);
-                        use = dist < 165f && dx*fx+dy*fy > 55f
+                        if (difficulty == BotDifficulty.HARD) {
+                            // Prevê o alvo na curta preparação da martelada;
+                            // também aproveita quando ele está paralisado.
+                            float px=dx+(frozen(t)?0:t.vx*HAMMER_IMPACT)-r.vx*.12f;
+                            float py=dy+(frozen(t)?0:t.vy*HAMMER_IMPACT)-r.vy*.12f;
+                            use = dist < 225f && px*fx+py*fy > 50f
+                                && Math.hypot(px-fx*HAMMER_REACH,py-fy*HAMMER_REACH) < 70f;
+                        } else use = dist < 165f && dx*fx+dy*fy > 55f
                             && Math.hypot(dx-fx*HAMMER_REACH,dy-fy*HAMMER_REACH) < 67f;
                         break;
-                    case 2: use = dist > 260f && dist < 900f; break;
+                    case 2: use = dist > (difficulty == BotDifficulty.HARD ? 115f : 260f) && dist < 900f; break;
                     case 3: use = dist < 320f; break;
                 }
                 if (use) r.wantP1 = true;
             }
-            if (r.type == 2 && r.cd3 <= 0 && !timeStopped() && dist < 480f
-                    && rnd.nextFloat() < difficulty.power2Chance * .45f) r.wantP3 = true;
+            if (r.cd3 <= 0 && canStopTime()) {
+                boolean opportunity = dist < 480f;
+                if (difficulty == BotDifficulty.HARD) {
+                    // Congela para aproximar-se com a arma pronta ou escapar
+                    // de um adversário que está prestes a atacar.
+                    float reach = r.type == 1 ? 270f : r.type == 2 ? 520f : 345f;
+                    opportunity = (dist < reach && r.cd1 < .35f)
+                        || (r.hp < r.maxHp*.40f && dist < 300f);
+                }
+                if (opportunity && rnd.nextFloat() < difficulty.power2Chance * .45f) r.wantP3 = true;
+            }
             if (r.cd2 <= 0 && rnd.nextFloat() < difficulty.power2Chance) {
                 boolean use = false;
                 switch (r.type) {
-                    case 0: use = dist > 300f && dist < 650f; break;
+                    case 0: use = dist > 300f && dist < 650f;
+                        if (use && difficulty == BotDifficulty.HARD) {
+                            float fx=(float)Math.cos(r.angle), fy=(float)Math.sin(r.angle);
+                            use=dx*fx+dy*fy>dist*.8f && clearSpikePath(r.x,r.y,r.x+fx*510,r.y+fy*510,154);
+                        }
+                        break;
                     case 1: use = dist < 260f; break;
                     case 2: use = dist < 420f; break;
                     case 3: use = dist < 250f || r.hp < r.maxHp * 0.35f; break;
@@ -1046,11 +1088,140 @@ public class Game {
         float mx = r.aiTx - r.x, my = r.aiTy - r.y;
         float m = (float) Math.hypot(mx, my);
         if (m > 10f) { r.jx = mx / m * difficulty.movement; r.jy = my / m * difficulty.movement; }
+        else if (difficulty == BotDifficulty.HARD) { r.jx=0; r.jy=0; }
         // nao encosta na parede de proposito
         if (r.x < WALL + 130 && r.jx < 0) r.jx = 0.3f;
         if (r.x > ARENA_W - WALL - 130 && r.jx > 0) r.jx = -0.3f;
         if (r.y < WALL + 130 && r.jy < 0) r.jy = 0.3f;
         if (r.y > ARENA_H - WALL - 130 && r.jy > 0) r.jy = -0.3f;
+        if (difficulty == BotDifficulty.HARD) steerAwayFromSpikes(r);
+    }
+
+    // Raio físico: 70 (roda) + 46 (robô). A margem de 44 compensa inércia,
+    // intervalo entre decisões e mudanças de direção do alvo.
+    private static final float SPIKE_CLEARANCE=160f, SPIKE_WAYPOINT=198f;
+    private static final float NAV_MARGIN=WALL+128f;
+    private static final int SPIKE_POINTS=12;
+
+    private static float segmentDistanceSq(float ax,float ay,float bx,float by,float x,float y) {
+        float dx=bx-ax,dy=by-ay, len=dx*dx+dy*dy;
+        float u=len>0?Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/len)):0;
+        float ex=ax+u*dx-x,ey=ay+u*dy-y;
+        return ex*ex+ey*ey;
+    }
+
+    private boolean clearSpikePath(float ax,float ay,float bx,float by,float clearance) {
+        for (Obstacle o:obstacles) if (o.type==Obstacle.SPIKES
+                && segmentDistanceSq(ax,ay,bx,by,o.x,o.y)<clearance*clearance) return false;
+        return true;
+    }
+
+    private static float navClamp(float value,float max) {
+        return Math.max(NAV_MARGIN,Math.min(max-NAV_MARGIN,value));
+    }
+
+    /** Grafo de visibilidade pequeno: início, destino e até 36 pontos nos
+     *  anéis seguros. Só é calculado se a rota direta cruzar uma roda.
+     *  A IA persegue o primeiro desvio da rota mais curta, não fica
+     *  simplesmente parada ou olhando para o obstáculo. */
+    private void planAroundSpikes(Robot r) {
+        int wheels=0;
+        for(Obstacle o:obstacles) if(o.type==Obstacle.SPIKES) wheels++;
+        if(wheels==0) return;
+        float gx=navClamp(r.aiTx,ARENA_W),gy=navClamp(r.aiTy,ARENA_H);
+        for(Obstacle o:obstacles) if(o.type==Obstacle.SPIKES) {
+            float dx=r.x-o.x,dy=r.y-o.y,d=(float)Math.hypot(dx,dy);
+            if(d<SPIKE_CLEARANCE+2) {
+                // Se foi empurrado para perto da roda, primeiro sai radialmente.
+                if(d<.001f){dx=1;dy=0;d=1;}
+                r.aiTx=navClamp(o.x+dx/d*SPIKE_WAYPOINT,ARENA_W);
+                r.aiTy=navClamp(o.y+dy/d*SPIKE_WAYPOINT,ARENA_H);
+                return;
+            }
+            dx=gx-o.x;dy=gy-o.y;d=(float)Math.hypot(dx,dy);
+            if(d<SPIKE_CLEARANCE+15) {
+                // Adversário junto à roda não deve servir de isca.
+                if(d<.001f){dx=r.x-o.x;dy=r.y-o.y;d=(float)Math.hypot(dx,dy);}
+                gx=navClamp(o.x+dx/Math.max(1,d)*(SPIKE_CLEARANCE+19),ARENA_W);
+                gy=navClamp(o.y+dy/Math.max(1,d)*(SPIKE_CLEARANCE+19),ARENA_H);
+            }
+        }
+        r.aiTx=gx;r.aiTy=gy;
+        if(clearSpikePath(r.x,r.y,gx,gy,SPIKE_CLEARANCE))return;
+
+        int capacity=2+wheels*SPIKE_POINTS;
+        float[] xs=new float[capacity],ys=new float[capacity],cost=new float[capacity];
+        int[] previous=new int[capacity];
+        boolean[] done=new boolean[capacity];
+        xs[0]=r.x;ys[0]=r.y;xs[1]=gx;ys[1]=gy;
+        int count=2;
+        for(Obstacle o:obstacles) if(o.type==Obstacle.SPIKES) {
+            for(int k=0;k<SPIKE_POINTS;k++) {
+                double a=2*Math.PI*k/SPIKE_POINTS;
+                float x=o.x+(float)Math.cos(a)*SPIKE_WAYPOINT;
+                float y=o.y+(float)Math.sin(a)*SPIKE_WAYPOINT;
+                if(x<NAV_MARGIN || x>ARENA_W-NAV_MARGIN || y<NAV_MARGIN || y>ARENA_H-NAV_MARGIN
+                        || !clearSpikePath(x,y,x,y,SPIKE_CLEARANCE))continue;
+                xs[count]=x;ys[count++]=y;
+            }
+        }
+        java.util.Arrays.fill(cost,Float.POSITIVE_INFINITY);
+        java.util.Arrays.fill(previous,-1);
+        cost[0]=0;
+        for(int i=0;i<count;i++) {
+            int u=-1;float best=Float.POSITIVE_INFINITY;
+            for(int j=0;j<count;j++) if(!done[j]&&cost[j]<best){best=cost[j];u=j;}
+            if(u<0||u==1)break;
+            done[u]=true;
+            for(int v=1;v<count;v++) if(!done[v]&&u!=v
+                    &&clearSpikePath(xs[u],ys[u],xs[v],ys[v],SPIKE_CLEARANCE)) {
+                float candidate=best+(float)Math.hypot(xs[u]-xs[v],ys[u]-ys[v]);
+                // Preferência leve por continuar na direção atual, para
+                // evitar trocar de lado a cada nova previsão do oponente.
+                if(u==0&&v!=1) {
+                    float dx=xs[v]-xs[u],dy=ys[v]-ys[u],len=(float)Math.hypot(dx,dy);
+                    if(len>1)candidate+=Math.max(0,-(dx*r.vx+dy*r.vy)/len)*.13f;
+                }
+                if(candidate<cost[v]){cost[v]=candidate;previous[v]=u;}
+            }
+        }
+        if(previous[1]>=0) {
+            int node=1;
+            while(previous[node]>0)node=previous[node];
+            r.aiTx=xs[node];r.aiTy=ys[node];
+        } else {
+            // Espaço muito apertado: segue um ponto alcançável que mais
+            // aproxima do alvo; o controle reativo continua evitando contato.
+            float best=Float.POSITIVE_INFINITY;
+            for(int i=2;i<count;i++) if(clearSpikePath(r.x,r.y,xs[i],ys[i],SPIKE_CLEARANCE)){
+                float d=(float)Math.hypot(xs[i]-gx,ys[i]-gy);
+                if(d<best){best=d;r.aiTx=xs[i];r.aiTy=ys[i];}
+            }
+        }
+    }
+
+    /** A previsão de inércia é feita a cada quadro, não somente no
+     *  próximo cálculo de rota. Não altera a física nem imuniza o bot. */
+    private void steerAwayFromSpikes(Robot r) {
+        for(Obstacle o:obstacles) if(o.type==Obstacle.SPIKES) {
+            float dx=r.x-o.x,dy=r.y-o.y,d=(float)Math.hypot(dx,dy);
+            if(d>270)continue;
+            if(d<.001f){dx=1;dy=0;d=1;}
+            float nx=dx/d,ny=dy/d;
+            float future=segmentDistanceSq(r.x,r.y,r.x+r.vx*.30f+r.jx*35,
+                r.y+r.vy*.30f+r.jy*35,o.x,o.y);
+            float radial=r.vx*nx+r.vy*ny;
+            if(d<145 || (future<154*154 && radial<0)) {
+                // Freia/afasta em caso de aproximação perigosa; mantém
+                // uma componente tangencial para continuar o contorno.
+                float tangential=r.jx*(-ny)+r.jy*nx;
+                float out=d<145?.92f:.68f;
+                float side=Math.max(-.72f,Math.min(.72f,tangential));
+                float x=nx*out-ny*side,y=ny*out+nx*side;
+                float mag=Math.max(1,(float)Math.hypot(x,y));
+                r.jx=x/mag;r.jy=y/mag;
+            }
+        }
     }
 
     public static float turnToward(float cur, float target, float maxStep) {

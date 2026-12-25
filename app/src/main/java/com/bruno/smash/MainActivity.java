@@ -1865,7 +1865,8 @@ public class MainActivity extends Platform implements Net.Listener {
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(7f);
                 paint.setColor(0xCCFFE28A);
-                float start = (timeSec * 900f) % 360f;
+                float sawClock=timeSec+(game.timeStopped() && !game.frozen(r) ? Game.TIME_STOP_DURATION-game.timeStopLeft : 0);
+                float start = (sawClock * 900f) % 360f;
                 c.drawArc(new RectF(fx - 42, fy - 42, fx + 42, fy + 42), start, 250f, false, paint);
                 paint.setStyle(Paint.Style.FILL);
             }
@@ -2004,7 +2005,7 @@ public class MainActivity extends Platform implements Net.Listener {
             }
             // botoes de poder
             float btnR = h * 0.105f;
-            boolean hasTime = me != null && me.type == 2;
+            boolean hasTime = me != null;
             p3Rect.set(0,0,0,0);
             float p3x = w*.915f, p3y = h*.53f;
             float p2x = w * 0.915f, p2y = h * 0.80f;
@@ -2024,7 +2025,7 @@ public class MainActivity extends Platform implements Net.Listener {
             drawPowerButton(c, p2x, p2y, btnR, 2, me, iPlay);
             if (hasTime) {
                 p3Rect.set(p3x-btnR,p3y-btnR,p3x+btnR,p3y+btnR);
-                drawPowerButton(c,p3x,p3y,btnR,3,me,iPlay && !game.timeStopped());
+                drawPowerButton(c,p3x,p3y,btnR,3,me,iPlay && game.canStopTime());
             }
             // minha vida
             if (me != null) {
@@ -2048,7 +2049,7 @@ public class MainActivity extends Platform implements Net.Listener {
 
         private void drawPowerButton(Canvas c, float cx, float cy, float r, int which, Game.Robot me, boolean enabled) {
             String label = me != null ? Game.POWER_NAMES[me.type][which - 1] : ("PODER " + which);
-            float cd = me == null ? 0 : (which == 1 ? me.cd1 : which == 2 ? me.cd2 : me.cd3);
+            float cd = me == null ? 0 : (which == 1 ? me.cd1 : which == 2 ? me.cd2 : Math.max(me.cd3,game.timeStopGrace));
             float cdMax = me == null ? 1 : (which == 1 ? Game.CD1[me.type] : which == 2 ? Game.CD2[me.type] : Game.TIME_STOP_COOLDOWN);
             paint.setColor(cd > 0 || !enabled ? 0xAA2A2F3A : (which == 1 ? 0xD9C22E2E : which == 2 ? 0xD91E6FB8 : 0xDF7551C5));
             c.drawCircle(cx, cy, r, paint);
