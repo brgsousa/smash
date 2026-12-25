@@ -3,7 +3,7 @@
 Jogo para Android e Windows x64 de combate de robôs em arena, visão de cima estilo GTA 2,
 multiplayer na LAN (Wi-Fi local), até 4 jogadores. Java puro, sem AndroidX,
 sem bibliotecas externas. Pacote `com.bruno.smash`, minSdk 24, targetSdk 34,
-landscape tela cheia. Versão atual: **2.2** (versionCode 13).
+landscape tela cheia. Versão atual: **2.3** (versionCode 14).
 
 ## Estrutura
 - Android e PC compilam os mesmos Game, Net, Score, Nickname e MainActivity.
@@ -16,8 +16,7 @@ landscape tela cheia. Versão atual: **2.2** (versionCode 13).
   preparação, arena, campeão, pontuação), toque/joystick.
 - `.../Net.java` — rede LAN: descoberta UDP broadcast (porta 47777), estado
   a 25 Hz (UDP 47778), handshake de versão, sincronização de pontuação.
-- `.../Score.java` — tabela de pontuação do multiplayer (só partidas contra
-  pessoas; nunca treino/bots), UUID de instalação, merge entre celulares.
+- `.../Score.java` — tabela de pontuação do multiplayer (só partidas com pelo menos dois humanos; nunca treino/bot campeão), UUID de instalação, merge entre celulares.
 - `.../Nickname.java` — escolha/edição de nickname, sugestão pelo nome do aparelho.
 - `.../Audio.java` — música e efeitos (arquivos em `res/raw`).
 - `app/src/main/res/` — sprites (drawable-nodpi), sons (raw), strings/temas.
@@ -47,7 +46,7 @@ landscape tela cheia. Versão atual: **2.2** (versionCode 13).
 - No Linux, `./build-windows.sh` gera o ZIP portátil para Windows com JRE.
   A opção `--jar` permite testar o desktop só com JDK 17+. Veja README.md.
 - VS Code: `Ctrl+Shift+B` executa `bash ./build-manual.sh` no Linux e gera
-  `smash-v2.2.apk` assinado com a chave oficial do Smash. Requer JDK 17+, `zip`
+  `smash-v2.3.apk` assinado com a chave oficial do Smash. Requer JDK 17+, `zip`
   e Android SDK (Build Tools 34.0.0 e plataforma Android 34).
 - Para releases Android, use **GitHub Actions: Android - APK assinado**, disparo
   manual na main; `publish_release=true` somente para versão inédita. Não acione

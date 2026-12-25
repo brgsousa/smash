@@ -26,10 +26,12 @@ public class ArenaRegression {
         }
         for(int slot=0;slot<4;slot++) mesh(ArenaModels.mine(slot),500,"mina");
         mesh(ArenaModels.projectile(),400,"projétil");
+        for(int i=0;i<2;i++) mesh(ArenaModels.powerup(i),400,"power-up");
         Game g=new Game();g.training=true;g.obstaclesEnabled=true;
         g.addPlayer("A",0,false);g.addPlayer("B",1,true);g.startMatch();
+        g.powerups.add(new Game.Powerup(0,800,500,4));
         ArenaScene f=new ArenaScene(g,1280,720,.7f,80,10,0,new float[0]);
-        check(f.robots.length==18&&f.obstacles.length>=4,"snapshot");
+        check(f.robots.length==18&&f.obstacles.length>=4 && f.powerups.length==4 && f.powerups[3]==4,"snapshot");
         float x=f.robots[0];g.robots[0].rx+=100;
         check(f.robots[0]==x,"render não lê estado mutável");
         System.out.println("OK - malhas 3D, normais, cache, orçamento e snapshots");

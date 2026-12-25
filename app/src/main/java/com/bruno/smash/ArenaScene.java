@@ -5,7 +5,7 @@ final class ArenaScene {
     final int width,height;
     final float scale,offsetX,offsetY,time;
     // x,z,angle,type,slot,flash,saw,shield,hammer age (negative=not swinging).
-    final float[] robots, obstacles, mines, shots, wrecks;
+    final float[] robots, obstacles, mines, shots, wrecks, powerups;
     ArenaScene(Game game,int width,int height,float scale,float ox,float oy,float time,
                float[] wrecks) {
         this.width=width; this.height=height; this.scale=scale; offsetX=ox; offsetY=oy; this.time=time;
@@ -26,6 +26,10 @@ final class ArenaScene {
         mines=new float[game.mines.size()*4];k=0;
         for(Game.Mine m:game.mines) {
             mines[k++]=m.x;mines[k++]=m.y;mines[k++]=m.owner;mines[k++]=m.armTime;
+        }
+        powerups=new float[game.powerups.size()*4];k=0;
+        for(Game.Powerup item:game.powerups){
+            powerups[k++]=item.x;powerups[k++]=item.y;powerups[k++]=item.type;powerups[k++]=item.life;
         }
         shots=new float[game.projectiles.size()*4];k=0;
         for(Game.Projectile p:game.projectiles) {

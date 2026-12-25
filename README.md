@@ -4,11 +4,15 @@ Combate de robôs com visão de cima para Android 7.0 ou superior e Windows 10/1
 Treine contra a IA ou jogue com 2 a 4 pessoas na mesma rede local. Todos os dispositivos
 precisam usar a **mesma versão** do jogo.
 
-**Versão 2.2** · `versionCode 13` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+**Versão 2.3** · `versionCode 14` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+
+## Baixar para Android
+
+Baixe o APK assinado na [página da versão mais recente](https://github.com/brgsousa/smash/releases/latest), sem precisar baixar o código.
 
 ## Jogar no Windows
 
-Extraia **smash-v2.2-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
+Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v2.3-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
 Mantenha `smash.jar` e `runtime` junto ao executável. O jogo inclui o Java,
 abre em janela redimensionável e aceita um jogador por computador.
 
@@ -35,7 +39,7 @@ PC e celular têm identidades distintas na mesma classificação.
    PROCURAR e a lista mostra as salas encontradas (nome do host, jogadores, versão).
    Versão diferente é recusada com mensagem nos dois lados. Máximo de 4 jogadores.
 3. **Lobby** — Cada jogador escolhe um robô e os convidados tocam em PRONTO.
-   O host pode ligar os **obstáculos** antes de tocar em INICIAR PARTIDA.
+   O host pode desligar os **obstáculos** (ligados por padrão), ativar **power-ups** ou preencher vagas vazias com bots ao iniciar.
    Esse botão confirma o host. Se todos já estiverem prontos, a contagem começa
    imediatamente com o aviso **TODOS PRONTOS!**. Caso contrário, há até 15 s
    para aceitar. Trocar de robô durante a preparação exige novo aceite.
@@ -51,7 +55,7 @@ PC e celular têm identidades distintas na mesma classificação.
    poder à direita, com recarga (cooldown) visível. Bater nos outros tira vida conforme
    a velocidade/massa — explodiu, está fora do round.
 
-Cada partida vencida contra pessoas vale **1 ponto** na tabela de **PONTUAÇÃO**.
+Cada partida iniciada com pelo menos dois humanos conectados e vencida por um humano vale **1 ponto** na tabela de **PONTUAÇÃO**.
 Vitórias em rounds e treinos contra a IA não somam pontos.
 
 ## Robôs e poderes (2 por robô, com cooldown)
@@ -100,7 +104,7 @@ Com JDK 21, se o D8 do Build Tools 34 falhar, use o Build Tools 36.1.0:
 ANDROID_BUILD_TOOLS_VERSION=36.1.0 bash ./build-manual.sh
 ```
 
-O script verifica a assinatura e gera `smash-v2.2.apk`
+O script verifica a assinatura e gera `smash-v2.3.apk`
 na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
 
 **Para manter o nickname e a pontuação**, atualize o jogo por cima da instalação
@@ -216,6 +220,7 @@ de Canvas usadas pelas telas compartilhadas. O lançador nativo fica em `desktop
 
 ## Histórico de versões
 
+- **v2.3** (versionCode 14, 25/12/2026) — Obstáculos ligados por padrão no multiplayer; opção para preencher vagas livres com bots ao iniciar (vagas continuam abertas antes da partida). Power-ups opcionais nos dois modos: coração +18 HP até o máximo, escudo de 18 pontos que absorve 55% do golpe até acabar ou expirar em 8 s; itens surgem a intervalos aleatórios de 5–10 s, longe de todos, e somem após 6 s sem coleta. Partidas sem outro humano não pontuam.
 - **v2.2** (versionCode 13, 24/12/2026) — Nomes retirados da área dos robôs (as cores, barras de vida e legenda superior continuam); botão de pausa e pausa automática ao minimizar o treinamento, com retomada manual. Multiplayer não pausa.
 - **v2.1** (versionCode 12, 24/12/2026) — Centro de treinamento reorganizado, obstáculos ativados por padrão, minas identificadas pela cor do dono e martelada vertical frontal de alto dano com preparação, impacto e recuperação.
 - **v2.0** (versionCode 11, 24/12/2026) — Nova direção visual industrial

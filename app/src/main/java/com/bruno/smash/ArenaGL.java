@@ -72,7 +72,7 @@ final class ArenaGL extends GLSurfaceView {
         private int pos,norm,color,camera,resolution,offset,rotation,pitch,scales,tint;
         private Mesh stadium,shadow,projectile;
         private final Mesh[][] robots=new Mesh[4][4],wreck=new Mesh[4][4];
-        private final Mesh[] obstacles=new Mesh[4],hammers=new Mesh[4],mines=new Mesh[4];
+        private final Mesh[] obstacles=new Mesh[4],hammers=new Mesh[4],mines=new Mesh[4],pickups=new Mesh[2];
         private int surfaceW=1,surfaceH=1;
         private boolean failed;
         @Override public void onSurfaceCreated(GL10 unused,EGLConfig config) {
@@ -84,6 +84,7 @@ final class ArenaGL extends GLSurfaceView {
                 camera=u("uCamera");resolution=u("uResolution");offset=u("uOffset");rotation=u("uRotation");pitch=u("uPitch");scales=u("uScale");tint=u("uTint");
                 stadium=new Mesh(ArenaModels.arena());shadow=new Mesh(disk());
                 projectile=new Mesh(ArenaModels.projectile());
+                for(int i=0;i<2;i++) pickups[i]=new Mesh(ArenaModels.powerup(i));
                 for(int i=0;i<4;i++){
                     mines[i]=new Mesh(ArenaModels.mine(i)); obstacles[i]=new Mesh(ArenaModels.obstacle(i));hammers[i]=new Mesh(ArenaModels.hammer(i));
                     for(int j=0;j<4;j++){
@@ -138,6 +139,11 @@ final class ArenaGL extends GLSurfaceView {
                     float blink=f.mines[i+3]<=0&&((int)(f.time*4)&1)==0?1.3f:1f;
                     int owner=Math.max(0,Math.min(3,(int)f.mines[i+2]));
                     draw(mines[owner],f.mines[i],f.mines[i+1],0,0,1,1,1,blink,blink,blink,1);
+                }
+                for(int i=0;i<f.powerups.length;i+=4){
+                    int type=Math.max(0,Math.min(1,(int)f.powerups[i+2]));
+                    float glow=1.1f+.15f*(float)Math.sin(f.time*6);
+                    draw(pickups[type],f.powerups[i],f.powerups[i+1],0,0,1,1,1,glow,glow,glow,1);
                 }
                 for(int i=0;i<f.robots.length;i+=9){
                     float x=f.robots[i],z=f.robots[i+1],a=f.robots[i+2];
