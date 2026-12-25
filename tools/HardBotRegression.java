@@ -15,7 +15,7 @@ public class HardBotRegression {
         Game.Robot t=g.robots[0],r=g.robots[1];
         r.x=sx;r.y=sy;r.vx=vx;r.vy=vy;
         t.x=tx;t.y=ty;
-        for(Game.Robot b:g.robots)if(b!=null)b.cd1=b.cd2=100;
+        for(Game.Robot b:g.robots)if(b!=null)b.cd1=b.cd2=b.cd3=100;
         for(float[] w:wheels)g.obstacles.add(new Game.Obstacle(Game.Obstacle.SPIKES,w[0],w[1]));
         return g;
     }

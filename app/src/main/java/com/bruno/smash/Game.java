@@ -6,8 +6,8 @@ import java.util.Random;
 
 /** Simulação autoritativa do S.M.A.S.H. (roda no host; no treino, no próprio aparelho). */
 public class Game {
-    public static final String VERSION = "2.6";
-    public static final int VERSION_CODE = 17;
+    public static final String VERSION = "2.7";
+    public static final int VERSION_CODE = 18;
     public static final float ARENA_W = 1600f, ARENA_H = 1000f, WALL = 52f;
     public static final int MAX_PLAYERS = 4;
 
@@ -26,7 +26,10 @@ public class Game {
         "Serra frontal + Turbo", "Martelada frontal + Onda de choque",
         "Míssil teleguiado + Mina terrestre", "Arco elétrico + Pulso EMP"};
     public static final String[][] POWER_NAMES = {
-        {"SERRA", "TURBO"}, {"MARTELO", "ONDA"}, {"MÍSSIL", "MINA"}, {"ARCO", "EMP"}};
+        {"SERRA", "TURBO", "VÓRTICE"}, {"MARTELO", "ONDA", "FORTALEZA"}, {"MÍSSIL", "MINA", "SALTO"}, {"ARCO", "EMP", "DRENO"}};
+    public static final String[] SUPER_DESC = {"Atrai inimigos", "Blindagem reforçada", "Salto instantâneo", "Rouba energia"};
+    public static final float[] CD3 = {13f, 14f, 11f, 14f};
+    public static final float VORTEX_RADIUS=320f, DRAIN_RADIUS=285f, BLINK_RANGE=300f, FORTRESS_SECONDS=3.5f;
     public static final float ARC_RADIUS = 330f, CHAIN_RADIUS = 260f, EMP_RADIUS = 270f;
     // A cabeça desce sobre uma área curta à frente, não ao redor do robô.
     public static final float HAMMER_REACH = 100f, HAMMER_RADIUS = 29f;
@@ -55,7 +58,8 @@ public class Game {
     public static final int EV_HIT = 1, EV_EXPLOSION = 2, EV_SAW = 3, EV_TURBO = 4, EV_HAMMER = 5,
         EV_WAVE = 6, EV_MISSILE = 7, EV_MINE = 8, EV_TESLA = 9, EV_EMP = 10, EV_DAMAGE = 11,
         EV_COUNT = 12, EV_GO = 13, EV_VICTORY = 14, EV_MINE_BOOM = 15,
-        EV_PICKUP_HEALTH = 16, EV_PICKUP_SHIELD = 17;
+        EV_PICKUP_HEALTH = 16, EV_PICKUP_SHIELD = 17,
+        EV_VORTEX=18, EV_FORTRESS=19, EV_BLINK=20, EV_DRAIN=21;
 
     public static class Player {
         public int slot; public String name = "?"; public int type = 0;
@@ -73,13 +77,13 @@ public class Game {
         public float rx, ry, rangle;              // posicao renderizada (interpolada no cliente)
         public float hp, maxHp;
         public boolean alive = true;
-        public float cd1, cd2;                    // segundos restantes
+        public float cd1, cd2, cd3;                    // segundos restantes
         public float sawTime, shieldTime, stunTime, hitFlash;
         // Escudo coletável independente da habilidade de Tesla: reserva finita e prazo.
         public float pickupShield, pickupShieldTime;
         public float hammerAge = -1f; // estado autoritativo da animação
         public float jx, jy;                      // input atual
-        public boolean wantP1, wantP2;
+        public boolean wantP1, wantP2, wantP3;
         public float aiThink, aiTx, aiTy;
         public float radius() { return 46f; }
     }
@@ -375,6 +379,9 @@ public class Game {
     }
 
     public void setInput(int slot, float jx, float jy, boolean p1, boolean p2) {
+        setInput(slot,jx,jy,p1,p2,false);
+    }
+    public void setInput(int slot, float jx, float jy, boolean p1, boolean p2, boolean p3) {
         if (slot < 0 || slot >= MAX_PLAYERS || robots[slot] == null) return;
         Robot r = robots[slot];
         if (Float.isNaN(jx) || Float.isInfinite(jx)) jx = 0;
@@ -384,6 +391,7 @@ public class Game {
         r.jx = jx; r.jy = jy;
         if (p1) r.wantP1 = true;
         if (p2) r.wantP2 = true;
+        if (p3) r.wantP3 = true;
     }
 
     private void emit(int code, float x, float y, float amount, int slot) {
@@ -433,6 +441,7 @@ public class Game {
             if (p != null && !p.connected && !p.ai) { r.jx = 0; r.jy = 0; }
             if (r.cd1 > 0) r.cd1 -= dt;
             if (r.cd2 > 0) r.cd2 -= dt;
+            if (r.cd3 > 0) r.cd3 = Math.max(0,r.cd3-dt);
             if (r.sawTime > 0) r.sawTime -= dt;
             if (r.shieldTime > 0) r.shieldTime -= dt;
             if (r.pickupShieldTime > 0) {
@@ -443,6 +452,7 @@ public class Game {
             if (r.hitFlash > 0) r.hitFlash -= dt;
             if (r.wantP1) { r.wantP1 = false; usePower(r, 1); }
             if (r.wantP2) { r.wantP2 = false; usePower(r, 2); }
+            if (r.wantP3) { r.wantP3 = false; useSuper(r); }
         }
         updateRobots(dt, true);
         collideRobots();
@@ -853,6 +863,76 @@ public class Game {
         }
     }
 
+    /** Terceiro poder exclusivo; nenhuma habilidade altera o tempo da partida. */
+    private void useSuper(Robot r) {
+        if (phase!=PH_FIGHT || !r.alive || r.stunTime>0 || r.cd3>0) return;
+        switch(r.type) {
+            case 0: // VÓRTICE: aproxima os adversários da serra.
+                emit(EV_VORTEX,r.x,r.y,0,r.slot);
+                for(Robot o:robots) if(o!=null && o.alive && o!=r) {
+                    float dx=r.x-o.x,dy=r.y-o.y,d=(float)Math.hypot(dx,dy);
+                    if(d>1 && d<=VORTEX_RADIUS) {
+                        float hp=o.hp;
+                        damage(o,12f,r.slot);
+                        float impulse=470f/TYPE_MASS[o.type];
+                        o.vx+=dx/d*impulse; o.vy+=dy/d*impulse;
+                        emit(EV_DAMAGE,o.x,o.y-50,hp-o.hp,o.slot);
+                    }
+                }
+                break;
+            case 1: // FORTALEZA: reduz 65% do dano por poucos segundos.
+                r.shieldTime=Math.max(r.shieldTime,FORTRESS_SECONDS);
+                emit(EV_FORTRESS,r.x,r.y,0,r.slot);
+                break;
+            case 2: { // SALTO: teletransporte curto, somente com destino livre.
+                float range=blinkDistance(r);
+                if(range<100f)return;
+                emit(EV_BLINK,r.x,r.y,0,r.slot);
+                r.x+=Math.cos(r.angle)*range; r.y+=Math.sin(r.angle)*range;
+                r.rx=r.x;r.ry=r.y;r.vx=0;r.vy=0;
+                emit(EV_BLINK,r.x,r.y,1,r.slot);
+                break;
+            }
+            case 3: { // DRENO: converte energia perdida pelo alvo em vida.
+                int target=nearestEnemy(r);
+                if(target<0)return;
+                Robot o=robots[target];
+                if(Math.hypot(r.x-o.x,r.y-o.y)>DRAIN_RADIUS)return;
+                emit(EV_DRAIN,r.x,r.y,0,r.slot);
+                float hp=o.hp;
+                damage(o,22f,r.slot);
+                float lost=hp-o.hp;
+                r.hp=Math.min(r.maxHp,r.hp+Math.min(16f,lost));
+                emit(EV_DRAIN,o.x,o.y,1,o.slot);
+                emit(EV_DAMAGE,o.x,o.y-50,lost,o.slot);
+                break;
+            }
+            default:return;
+        }
+        r.cd3=CD3[r.type];
+    }
+
+    // O salto pode atravessar uma barreira, mas nunca termina nela,
+    // em outro robô, mina inimiga, espinhos ou placa de fogo.
+    private float blinkDistance(Robot r) {
+        float dx=(float)Math.cos(r.angle),dy=(float)Math.sin(r.angle);
+        float margin=WALL+r.radius()+8;
+        outer: for(float d=BLINK_RANGE; d>=100f; d-=25f) {
+            float x=r.x+dx*d,y=r.y+dy*d;
+            if(x<margin||x>ARENA_W-margin||y<margin||y>ARENA_H-margin)continue;
+            for(Robot o:robots) if(o!=null && o.alive && o!=r &&
+                Math.hypot(o.x-x,o.y-y)<o.radius()+r.radius()+12)continue outer;
+            for(Obstacle o:obstacles) {
+                float ox=o.offset(x-o.x,Obstacle.HORIZONTAL),oy=o.offset(y-o.y,Obstacle.VERTICAL);
+                float radius=o.type==Obstacle.FIRE?Obstacle.PAD_RADIUS:o.radius();
+                if(Math.hypot(ox,oy)<radius+r.radius()+20)continue outer;
+            }
+            for(Mine m:mines) if(m.owner!=r.slot && Math.hypot(m.x-x,m.y-y)<130)continue outer;
+            return d;
+        }
+        return 0;
+    }
+
     private int nearestEnemy(Robot r) {
         int best = -1; float bd = 1e9f;
         for (Robot o : robots) {
@@ -994,6 +1074,20 @@ public class Game {
                     case 3: use = dist < 250f || r.hp < r.maxHp * 0.35f; break;
                 }
                 if (use) r.wantP2 = true;
+            }
+            if(r.cd3<=0 && rnd.nextFloat() < (difficulty==BotDifficulty.HARD?.94f:
+                    difficulty==BotDifficulty.EASY?.20f:.53f)) {
+                boolean use=false;
+                switch(r.type) {
+                    case 0: use=dist<300 && dist>120;break;
+                    case 1: use=dist<200 && r.shieldTime<=0;break;
+                    case 2:
+                        float fx=(float)Math.cos(r.angle),fy=(float)Math.sin(r.angle);
+                        use=dist<280 && dx*fx+dy*fy<dist*-.25f && blinkDistance(r)>=100;
+                        break;
+                    case 3: use=dist<DRAIN_RADIUS && r.hp<r.maxHp-10;break;
+                }
+                if(use)r.wantP3=true;
             }
         }
         float mx = r.aiTx - r.x, my = r.aiTy - r.y;

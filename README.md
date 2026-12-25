@@ -4,7 +4,7 @@ Combate de robôs com visão de cima para Android 7.0 ou superior e Windows 10/1
 Treine contra a IA ou jogue com 2 a 4 pessoas na mesma rede local. Todos os dispositivos
 precisam usar a **mesma versão** do jogo.
 
-**Versão 2.6** · `versionCode 17` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+**Versão 2.7** · `versionCode 18` · `com.bruno.smash` · minSdk 24 · targetSdk 34
 
 ## Baixar para Android
 
@@ -12,7 +12,7 @@ Baixe o APK assinado na [página da versão mais recente](https://github.com/brg
 
 ## Jogar no Windows
 
-Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v2.6-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
+Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v2.7-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
 Mantenha `smash.jar` e `runtime` junto ao executável. O jogo inclui o Java,
 abre em janela redimensionável e aceita um jogador por computador.
 
@@ -21,6 +21,7 @@ abre em janela redimensionável e aceita um jogador por computador.
 | Mover | W, A, S, D | |
 | Poder 1 | J | Botão esquerdo |
 | Poder 2 | K | Botão direito |
+| Superpoder | L | Botão dourado na tela |
 | Voltar ao menu | Esc | Sair |
 | Fechar pelo menu | Esc | Fechar janela |
 
@@ -51,21 +52,21 @@ PC e celular têm identidades distintas na mesma classificação.
    Se ainda não houver um líder isolado com pelo menos duas vitórias, há rounds
    extras. O último sobrevivente vence o round. Se todos explodirem juntos,
    o round termina empatado e ninguém pontua.
-5. **Controles**: joystick virtual à esquerda (arraste para dirigir); dois botões de
+5. **Controles**: joystick virtual à esquerda (arraste para dirigir); três botões de
    poder à direita, com recarga (cooldown) visível. Bater nos outros tira vida conforme
    a velocidade/massa — explodiu, está fora do round.
 
 Cada partida iniciada com pelo menos dois humanos conectados e vencida por um humano vale **1 ponto** na tabela de **PONTUAÇÃO**.
 Vitórias em rounds e treinos contra a IA não somam pontos.
 
-## Robôs e poderes (dois por robô, com cooldown)
+## Robôs e poderes (três por robô, com cooldown)
 
-| Robô | Vida | Poder 1 | Poder 2 |
-|---|---|---|---|
-| TRITURADOR | 125 | Serra frontal (dano contínuo à frente, 2,6 s) | Turbo (arrancada) |
-| MARTELO | 150 | Martelada vertical frontal (48 de dano, exige precisão) | Onda de choque (empurra todos perto) |
-| LANÇADOR | 105 | Míssil teleguiado | Mina terrestre (até 3, explode ao encostar) |
-| TESLA | 110 | Arco elétrico em cadeia (até 3 robôs) | Pulso EMP (atordoa perto + escudo) |
+| Robô | Vida | Poder 1 | Poder 2 | Superpoder exclusivo |
+|---|---|---|---|---|
+| TRITURADOR | 125 | Serra frontal (dano contínuo à frente, 2,6 s) | Turbo (arrancada) | VÓRTICE: atrai adversários próximos e causa 12 de dano (13 s de recarga) |
+| MARTELO | 150 | Martelada vertical frontal (48 de dano, exige precisão) | Onda de choque (empurra todos perto) | FORTALEZA: reduz 65% dos danos por 3,5 s (14 s) |
+| LANÇADOR | 105 | Míssil teleguiado | Mina terrestre (até 3, explode ao encostar) | SALTO: teletransporte para um ponto livre à frente (11 s) |
+| TESLA | 110 | Arco elétrico em cadeia (até 3 robôs) | Pulso EMP (atordoa perto + escudo) | DRENO: absorve até 16 HP de um adversário próximo (14 s) |
 
 No treino DIFÍCIL, os bots tomam decisões mais rápidas, atacam com mais precisão e contornam as rodas de espinhos, antecipando sua inércia.
 
@@ -106,7 +107,7 @@ Com JDK 21, se o D8 do Build Tools 34 falhar, use o Build Tools 36.1.0:
 ANDROID_BUILD_TOOLS_VERSION=36.1.0 bash ./build-manual.sh
 ```
 
-O script verifica a assinatura e gera `smash-v2.6.apk`
+O script verifica a assinatura e gera `smash-v2.7.apk`
 na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
 
 **Para manter o nickname e a pontuação**, atualize o jogo por cima da instalação
@@ -500,3 +501,5 @@ vitória(s), LANÇADOR, MÍSSIL, VOCÊ, VERSÃO etc.), com compilação UTF-8 co
 
 O [guia do protótipo iOS](ios/README.md) descreve a verificação local,
 a compilação manual no GitHub Actions e a conexão por IP.
+
+- **v2.7** (versionCode 18, 25/12/2026) — Terceiro poder exclusivo de cada robô, com efeitos, recarga, IA e sincronização LAN. O poder de tempo continua removido.

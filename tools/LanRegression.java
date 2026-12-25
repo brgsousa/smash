@@ -62,6 +62,7 @@ public class LanRegression extends Regression {
                 a.obstacles.clear();
                 a.robots[0].hammerAge=.263f;
                 a.robots[1].pickupShield=12.5f;
+                a.robots[1].cd3=9f;
                 a.robots[1].pickupShieldTime=4.125f;
                 a.powerups.add(new Game.Powerup(Game.Powerup.HEALTH,850,510,3.421f));
                 Game.Obstacle pad = new Game.Obstacle(Game.Obstacle.FIRE,700,400);
@@ -77,8 +78,8 @@ public class LanRegression extends Regression {
                 && Math.abs(b.robots[1].pickupShieldTime-4.125f)<.001f,"power-up e escudo sincronizados");
             synchronized(lock){a.powerups.clear();a.robots[1].pickupShield=0;a.robots[1].pickupShieldTime=0;host.broadcastState();}
             await(() -> b.powerups.isEmpty() && b.robots[1].pickupShield==0,"coleta/expiração sincronizada");
-            synchronized (lock) { guest.sendInput(1,0,true,false); }
-            await(() -> host.allClientsEntered() && a.robots[1].jx==1 && a.robots[1].wantP1,"controle");
+            synchronized (lock) { guest.sendInput(1,0,true,false,true); }
+            await(() -> host.allClientsEntered() && a.robots[1].jx==1 && a.robots[1].wantP1 && a.robots[1].wantP3 && b.robots[1].cd3==9,"controle e superpoder");
             synchronized (lock) {
                 finishRound(a, 1);
                 finishRound(a, 1);
