@@ -33,10 +33,12 @@ public class LanRegression extends Regression {
             await(() -> guest.mySlot==1 && a.playerCount()==2,"entrada");
             synchronized (lock) {
                 a.obstaclesEnabled = true;
+                a.powerupsEnabled = true; a.fillBots = true;
                 a.startPreparation();
                 host.broadcastLobby();
             }
-            await(() -> b.phase==Game.PH_PREP && b.obstaclesEnabled,"preparação");
+            await(() -> b.phase==Game.PH_PREP && b.obstaclesEnabled && b.powerupsEnabled && b.fillBots,"preparação e opções");
+            synchronized(lock){if(a.playerCount()!=2)throw new AssertionError("vagas abertas até início");}
             synchronized (lock) { guest.sendSet(3,true); }
             await(() -> a.players[1].type==3 && a.players[1].ready,"aceite");
             synchronized (lock) {
@@ -44,11 +46,14 @@ public class LanRegression extends Regression {
                 a.matchId="teste";
                 a.startMatch();
                 host.beginMatchWait();
-                host.broadcastLobby();
+                // Estado sem LOBBY novo: bots e opções ainda chegam ao cliente.
                 host.broadcastState();
             }
             await(() -> b.phase==Game.PH_COUNTDOWN && "teste".equals(b.matchId),"estado");
             await(() -> b.startedReady && !b.obstacles.isEmpty() && b.obstacles.size()==a.obstacles.size(),"pista");
+            await(() -> b.playerCount()==4 && b.players[2].ai && b.players[3].ai
+                && b.robots[2]!=null && b.robots[3]!=null && b.humanPlayerCount()==2 && b.rankedMatch,"bots sincronizados sem LOBBY");
+
             synchronized (lock) {
                 for (int i=0; i<a.obstacles.size(); i++) {
                     Game.Obstacle x=a.obstacles.get(i), y=b.obstacles.get(i);
@@ -56,6 +61,9 @@ public class LanRegression extends Regression {
                 }
                 a.obstacles.clear();
                 a.robots[0].hammerAge=.263f;
+                a.robots[1].pickupShield=12.5f;
+                a.robots[1].pickupShieldTime=4.125f;
+                a.powerups.add(new Game.Powerup(Game.Powerup.HEALTH,850,510,3.421f));
                 Game.Obstacle pad = new Game.Obstacle(Game.Obstacle.FIRE,700,400);
                 pad.timer = .325f;
                 a.obstacles.add(pad);
@@ -63,6 +71,12 @@ public class LanRegression extends Regression {
             }
             await(() -> b.obstacles.size()==1 && b.obstacles.get(0).timer==.325f,"temporizador");
             await(() -> Math.abs(b.robots[0].hammerAge-.263f)<.001f,"estado do martelo na LAN");
+            await(() -> b.powerups.size()==1 && b.powerups.get(0).type==Game.Powerup.HEALTH
+                && b.powerups.get(0).x==850 && Math.abs(b.powerups.get(0).life-3.421f)<.001f
+                && Math.abs(b.robots[1].pickupShield-12.5f)<.01f
+                && Math.abs(b.robots[1].pickupShieldTime-4.125f)<.001f,"power-up e escudo sincronizados");
+            synchronized(lock){a.powerups.clear();a.robots[1].pickupShield=0;a.robots[1].pickupShieldTime=0;host.broadcastState();}
+            await(() -> b.powerups.isEmpty() && b.robots[1].pickupShield==0,"coleta/expiração sincronizada");
             synchronized (lock) { guest.sendInput(1,0,true,false); }
             await(() -> host.allClientsEntered() && a.robots[1].jx==1 && a.robots[1].wantP1,"controle");
             synchronized (lock) {
@@ -77,7 +91,11 @@ public class LanRegression extends Regression {
                 guest.sendScoreTable();
             }
             await(() -> sa.winsOf("b")==1,"pontuação");
-            System.out.println("OK - host e cliente UDP, preparação, entrada, controle e pontuação");
+            synchronized(lock){
+                a.clearFillBots();a.phase=Game.PH_LOBBY;host.broadcastLobby();
+            }
+            await(() -> b.phase==Game.PH_LOBBY&&b.playerCount()==2&&b.players[2]==null&&b.players[3]==null,"revanche reabre vagas");
+            System.out.println("OK - host e cliente UDP, preparação, bots, power-ups, escudo, entrada, controle e pontuação");
         } finally {
             synchronized (lock) { guest.stop(); host.stop(); }
         }

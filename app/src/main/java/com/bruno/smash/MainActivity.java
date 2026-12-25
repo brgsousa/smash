@@ -35,6 +35,7 @@ public class MainActivity extends Platform implements Net.Listener {
     private boolean myReady = false;
     private int trainBots = 3;
     private boolean trainObstacles = true;
+    private boolean trainPowerups = false;
     private Game.BotDifficulty trainDifficulty = Game.BotDifficulty.MEDIUM;
     private final List<Net.Room> rooms = new ArrayList<>();
     private String statusMsg = "";
@@ -217,7 +218,7 @@ public class MainActivity extends Platform implements Net.Listener {
         if (score.alreadyCounted(game.matchId)) return;
         Game.Player champ = game.players[game.champion];
         if (champ == null || champ.ai) { score.markCounted(game.matchId); salvarPontuacao(); return; }
-        if (game.playerCount() < 2) { score.markCounted(game.matchId); salvarPontuacao(); return; }
+        if (!game.rankedMatch) { score.markCounted(game.matchId); salvarPontuacao(); return; }
         if (game.champion == net.mySlot) {
             if (score.awardChampion(game.matchId, myId, playerName, System.currentTimeMillis())) {
                 salvarPontuacao();
@@ -251,6 +252,7 @@ public class MainActivity extends Platform implements Net.Listener {
     private void createRoom() {
         resetGame();
         game.training = false;
+        game.obstaclesEnabled = true;
         Game.Player me = game.addPlayer(playerName, myType, false);
         myReady = me.ready = true;
         me.deviceId = myId;
@@ -301,6 +303,7 @@ public class MainActivity extends Platform implements Net.Listener {
         resetGame();
         game.training = true;
         game.obstaclesEnabled = trainObstacles;
+        game.powerupsEnabled = trainPowerups;
         game.botDifficulty = trainDifficulty;
         Game.Player me = game.addPlayer(playerName, myType, false);
         me.ready = true;
@@ -315,7 +318,9 @@ public class MainActivity extends Platform implements Net.Listener {
     }
 
     private void hostStartMatch() {
-        if (game.playerCount() < 2) { toast("Precisa de pelo menos 2 jogadores."); return; }
+        if (game.connectedHumans() < (game.fillBots ? 1 : 2)) {
+            toast(game.fillBots ? "É necessário pelo menos um jogador humano." : "Precisa de pelo menos 2 jogadores."); return;
+        }
         if (game.phase == Game.PH_PREP) return;
         game.startPreparation();
         myReady = true;
@@ -380,6 +385,7 @@ public class MainActivity extends Platform implements Net.Listener {
         trainPaused = false;
         waitingStart = false;
         game.phase = Game.PH_LOBBY;
+        if (!game.training) game.clearFillBots();
         game.round = 0; game.champion = -1;
         game.matchId = ""; // próxima partida ganha ID novo ao iniciar
         for (Game.Player p : game.players) if (p != null) { p.wins = 0; p.ready = p.ai || p.slot == 0; }
@@ -758,6 +764,18 @@ public class MainActivity extends Platform implements Net.Listener {
                         previousArc = e;
                         spawnSparks(e.x, e.y, 8, 0xFF99E6FF);
                         break;
+                    case Game.EV_PICKUP_HEALTH:
+                    case Game.EV_PICKUP_SHIELD: {
+                        boolean heal=e.code==Game.EV_PICKUP_HEALTH;
+                        int color=heal?0xFFFF718B:0xFF63D5FF;
+                        spawnSparks(e.x,e.y,18,color);
+                        FloatText ft=new FloatText();
+                        ft.x=e.x; ft.y=e.y-65; ft.life=1.1f;
+                        ft.txt=heal?"+"+Math.round(e.amount)+" HP":"ESCUDO";
+                        ft.color=color;
+                        if(floatTexts.size()<40) floatTexts.add(ft);
+                        break;
+                    }
                     case Game.EV_DAMAGE: {
                         FloatText ft = new FloatText();
                         ft.x = e.x; ft.y = e.y; ft.life = 0.9f;
@@ -937,7 +955,7 @@ public class MainActivity extends Platform implements Net.Listener {
                     case GAME: drawGame(canvas, w, h); break;
                     case SCORE: drawScore(canvas, w, h); break;
                 }
-                if (System.currentTimeMillis() < statusUntil && !statusMsg.isEmpty())
+                if (screen != Screen.LOBBY && System.currentTimeMillis() < statusUntil && !statusMsg.isEmpty())
                     drawStatusPill(canvas, w, h);
                 } catch (Throwable t) {
                     registrarErro("desenho da tela", t);
@@ -1265,27 +1283,38 @@ public class MainActivity extends Platform implements Net.Listener {
             }
         }
 
-        private void drawTrainingControls(Canvas c, int w, int h) {
-            // Linha de arena: quantidade de bots e um interruptor, não botões de dificuldade.
-            uiPanel(c,new RectF(w*.0225f,h*.610f,w*.477f,h*.712f),h*.009f,h*.002f,UI_PANEL,UI_EDGE);
-            uiLabel(c,"ADVERSÁRIOS",w*.249f,h*.638f,h*.022f,w*.25f,UI_MUTED,Paint.Align.CENTER,true);
-            uiLabel(c,Integer.toString(trainBots),w*.249f,h*.691f,h*.047f,w*.14f,UI_INK,Paint.Align.CENTER,true);
-            button(c,"bots-","−",w*.075f,h*.661f,w*.080f,h*.077f,0xFF444B5A,trainBots>1);
-            button(c,"bots+","+",w*.424f,h*.661f,w*.080f,h*.077f,0xFF444B5A,trainBots<3);
-
-            RectF obstacleCard = new RectF(w*.495f,h*.610f,w*.9775f,h*.712f);
-            uiPanel(c,obstacleCard,h*.009f,h*.002f,UI_PANEL,UI_EDGE);
-            uiLabel(c,"OBSTÁCULOS DA ARENA",w*.514f,h*.648f,h*.027f,w*.33f,UI_INK,Paint.Align.LEFT,true);
-            uiLabel(c,trainObstacles?"ATIVADOS":"DESATIVADOS",w*.514f,h*.687f,h*.022f,w*.31f,
-                trainObstacles?UI_TEAL:UI_MUTED,Paint.Align.LEFT,true);
-            float switchR=h*.026f, switchCX=w*.91f, switchY=h*.661f;
+        /** Cartão de opção com interruptor visual; clientes só consultam o valor do host. */
+        private void drawOptionToggle(Canvas c, int w, int h, float left, float right,
+                float top, float bottom, String id, String title, String onText, String offText,
+                boolean checked, boolean editable) {
+            RectF card=new RectF(left*w,top*h,right*w,bottom*h);
+            uiPanel(c,card,h*.009f,h*.002f,UI_PANEL,UI_EDGE);
+            float switchR=h*.023f, switchCX=right*w-h*.060f, switchY=(top+bottom)*h*.5f;
             RectF toggle=new RectF(switchCX-switchR*1.8f,switchY-switchR,
                 switchCX+switchR*1.8f,switchY+switchR);
-            uiPanel(c,toggle,switchR,h*.002f,trainObstacles?0xFF28685D:0xFF263942,
-                trainObstacles?UI_TEAL:UI_EDGE);
-            paint.setColor(trainObstacles?UI_TEAL:UI_MUTED);
-            c.drawCircle(switchCX+(trainObstacles?1f:-1f)*switchR*.80f,switchY,switchR*.73f,paint);
-            btnRects.add(obstacleCard); btnIds.add("treinoObstaculos");
+            float tx=left*w+h*.024f, textW=switchCX-switchR*1.8f-tx-h*.012f;
+            uiLabel(c,title,tx,h*(top+(bottom-top)*.40f),h*.027f,textW,UI_INK,Paint.Align.LEFT,true);
+            uiLabel(c,checked?onText:offText,tx,h*(top+(bottom-top)*.79f),h*.022f,textW,
+                checked?UI_TEAL:UI_MUTED,Paint.Align.LEFT,true);
+            int edge=checked?UI_TEAL:UI_EDGE;
+            uiPanel(c,toggle,switchR,h*.002f,checked?0xFF28685D:0xFF263942,editable?edge:UI_EDGE);
+            paint.setColor(checked?UI_TEAL:UI_MUTED);
+            c.drawCircle(switchCX+(checked?1f:-1f)*switchR*.80f,switchY,switchR*.73f,paint);
+            if(editable) { btnRects.add(card); btnIds.add(id); }
+        }
+
+        private void drawTrainingControls(Canvas c, int w, int h) {
+            // Quantidade de bots e opções independentes de arena na mesma linha.
+            uiPanel(c,new RectF(w*.0225f,h*.610f,w*.3325f,h*.712f),h*.009f,h*.002f,UI_PANEL,UI_EDGE);
+            uiLabel(c,"ADVERSÁRIOS",w*.1775f,h*.638f,h*.022f,w*.155f,UI_MUTED,Paint.Align.CENTER,true);
+            uiLabel(c,Integer.toString(trainBots),w*.1775f,h*.691f,h*.047f,w*.10f,UI_INK,Paint.Align.CENTER,true);
+            button(c,"bots-","−",w*.061f,h*.661f,w*.055f,h*.077f,0xFF444B5A,trainBots>1);
+            button(c,"bots+","+",w*.293f,h*.661f,w*.055f,h*.077f,0xFF444B5A,trainBots<3);
+
+            drawOptionToggle(c,w,h,.345f,.655f,.610f,.712f,"treinoObstaculos",
+                "OBSTÁCULOS","ATIVADOS","DESATIVADOS",trainObstacles,true);
+            drawOptionToggle(c,w,h,.6675f,.9775f,.610f,.712f,"treinoPowerups",
+                "POWER-UPS","ATIVADOS","DESATIVADOS",trainPowerups,true);
 
             // Seletor segmentado: os três níveis compartilham o mesmo trilho e
             // o destaque âmbar diferencia a dificuldade do interruptor verde da arena.
@@ -1321,6 +1350,9 @@ public class MainActivity extends Platform implements Net.Listener {
                 training?"Escolha seu robô  •  Configure os adversários e a arena":
                 net.isHost?"IP da sala: "+displayedIp()+"  •  Seus amigos devem procurar partidas na mesma Wi-Fi":
                 "Escolha seu robô e toque em PRONTO. O host começa a partida.";
+            // Notificações do lobby usam a linha do cabeçalho; nunca cobrem os interruptores.
+            if (!training && !prep && System.currentTimeMillis()<statusUntil && !statusMsg.isEmpty())
+                detail=statusMsg;
             menuHeading(c,w,h,title,detail,prep && prepSeg<=3?UI_ORANGE:UI_INK);
             if(prep) uiBar(c,w*.15f,h*.168f,w*.70f,h*.014f,game.phaseTimer/Game.PREP_SECONDS,prepSeg<=3?UI_ORANGE:UI_TEAL);
             drawRobotCards(c,w,h,h*.19f);
@@ -1334,24 +1366,35 @@ public class MainActivity extends Platform implements Net.Listener {
                     uiPanel(c,new RectF(left,h*.605f,right,h*.716f),h*.009f,h*.002f,UI_PANEL,UI_EDGE);
                     uiRect(c,left+h*.008f,h*.619f,left+h*.016f,h*.703f,Game.SLOT_COLORS[i]);
                     uiLabel(c,p==null?"VAGA LIVRE":p.name,left+h*.028f,h*.647f,h*.034f,right-left-h*.080f,p==null?UI_MUTED:UI_INK,Paint.Align.LEFT,true);
-                    String info=p==null?"AGUARDANDO":Game.TYPE_NAMES[p.type]+"  •  "+score.winsOf(p.deviceId)+" V";
+                    String info=p==null?(game.fillBots?"BOT AO INICIAR":"AGUARDANDO"):
+                        p.ai?Game.TYPE_NAMES[p.type]+"  •  BOT":Game.TYPE_NAMES[p.type]+"  •  "+score.winsOf(p.deviceId)+" V";
                     uiLabel(c,info,left+h*.028f,h*.691f,h*.023f,right-left-h*.07f,UI_MUTED,Paint.Align.LEFT,false);
                     if(p!=null && p.ready) uiLabel(c,"✓",right-h*.012f,h*.648f,h*.032f,h*.04f,UI_TEAL,Paint.Align.RIGHT,true);
                 }
+                // Configuração do host fica sempre visível; durante preparação está bloqueada.
+                boolean editable=net.isHost && !prep;
+                drawOptionToggle(c,w,h,.0225f,.3325f,.728f,.828f,"obstaculos",
+                    "OBSTÁCULOS","ATIVADOS","DESATIVADOS",game.obstaclesEnabled,editable);
+                drawOptionToggle(c,w,h,.345f,.655f,.728f,.828f,"powerups",
+                    "POWER-UPS","ATIVADOS","DESATIVADOS",game.powerupsEnabled,editable);
+                drawOptionToggle(c,w,h,.6675f,.9775f,.728f,.828f,"preencherBots",
+                    "VAGAS LIVRES","PREENCHER COM BOTS","SOMENTE HUMANOS",game.fillBots,editable);
+
                 if(prep) button(c,"aceitar",myReady?"PRONTO ✓  /  AGUARDANDO":"ACEITAR E ENTRAR  ›",
-                    w*.5f,h*.83f,w*.52f,h*.115f,myReady?0xFF2E8B4F:0xFFC22E2E,true);
+                    w*.5f,h*.908f,w*.52f,h*.115f,myReady?0xFF2E8B4F:0xFFC22E2E,true);
                 else if(net.isHost){
-                    boolean canStart=game.playerCount()>=2;
-                    button(c,"iniciar",canStart?"INICIAR PARTIDA  /  "+game.playerCount()+" JOGADORES":"AGUARDANDO JOGADORES",
-                        w*.5f,h*.83f,w*.52f,h*.115f,0xFFC22E2E,canStart);
+                    boolean canStart=game.connectedHumans()>=(game.fillBots?1:2);
+                    String startLabel=canStart?"INICIAR PARTIDA  /  "+(game.fillBots?Game.MAX_PLAYERS:game.playerCount())+" JOGADORES":
+                        "AGUARDANDO JOGADORES";
+                    button(c,"iniciar",startLabel,w*.5f,h*.908f,w*.52f,h*.115f,0xFFC22E2E,canStart);
                 } else button(c,"pronto",myReady?"PRONTO ✓  /  DESFAZER":"ESTOU PRONTO  ›",
-                    w*.5f,h*.83f,w*.52f,h*.115f,myReady?0xFF2E8B4F:0xFFC22E2E,true);
-                if(!prep) button(c,"obstaculos",game.obstaclesEnabled?"OBSTÁCULOS  ✓":"SEM OBSTÁCULOS",
-                    w*.878f,h*.83f,w*.22f,h*.078f,game.obstaclesEnabled?0xFF24744A:0xFF36567C,net.isHost);
-                if(prep && net.isHost) button(c,"cancelarPrep","CANCELAR",w*.10f,h*.93f,w*.16f,h*.09f,0xFF444B5A,true);
-                else button(c,"voltar","‹  SAIR",w*.10f,h*.93f,w*.16f,h*.09f,0xFF444B5A,true);
-                uiLabel(c,prep?"Ao trocar de robô é preciso aceitar novamente.":"Melhor de 3  /  O último sobrevivente ganha o round.",
-                    w*.58f,h*.953f,h*.027f,w*.75f,UI_MUTED,Paint.Align.CENTER,false);
+                    w*.5f,h*.908f,w*.52f,h*.115f,myReady?0xFF2E8B4F:0xFFC22E2E,true);
+                if(prep && net.isHost) button(c,"cancelarPrep","CANCELAR",w*.10f,h*.908f,w*.16f,h*.09f,0xFF444B5A,true);
+                else button(c,"voltar","‹  SAIR",w*.10f,h*.908f,w*.16f,h*.09f,0xFF444B5A,true);
+                uiLabel(c,prep?"OPÇÕES BLOQUEADAS":net.isHost?"MELHOR DE 3":"OPÇÕES DO HOST",
+                    w*.88f,h*.902f,h*.023f,w*.19f,UI_MUTED,Paint.Align.CENTER,true);
+                uiLabel(c,prep?"Nova seleção pede aceite.":net.isHost?"Último vivo vence.":"Só o host pode alterar.",
+                    w*.88f,h*.932f,h*.018f,w*.19f,UI_MUTED,Paint.Align.CENTER,false);
             }
         }
 
@@ -1528,6 +1571,7 @@ public class MainActivity extends Platform implements Net.Listener {
                 if (hit != null) drawHammerImpact(c, hit);
             // minas
             if(!gpu) for (Game.Mine m : game.mines) drawMine(c, m);
+            for(Game.Powerup item:game.powerups) drawPickup(c,item,gpu);
             // particulas atras
             drawParticles(c, true);
             // robôs vivos (o morto vira destroço no chão, desenhado acima)
@@ -1626,6 +1670,33 @@ public class MainActivity extends Platform implements Net.Listener {
                 c.drawCircle(t / 2, y, 9, paint);
                 c.drawCircle(W - t / 2, y, 9, paint);
             }
+        }
+
+        private void drawPickup(Canvas c,Game.Powerup item,boolean gpu) {
+            boolean heal=item.type==Game.Powerup.HEALTH;
+            int col=heal?0xFFFF607B:0xFF64D7FF;
+            float x=item.x,y=item.y;
+            // Disco e símbolo também no modo compatível. O aro indica o tempo restante.
+            if(!gpu){
+                paint.setColor(0xDD14232E);
+                c.drawCircle(x,y,29,paint);
+                paint.setColor(col);
+                c.save(); c.translate(x,y);
+                if(heal){
+                    c.drawCircle(-9,-7,11,paint);c.drawCircle(9,-7,11,paint);
+                    Path heart=new Path();heart.moveTo(-19,-3);heart.lineTo(19,-3);heart.lineTo(0,20);heart.close();c.drawPath(heart,paint);
+                }else{
+                    Path shield=new Path();shield.moveTo(-18,-15);shield.lineTo(0,-20);shield.lineTo(18,-15);
+                    shield.lineTo(15,6);shield.lineTo(0,21);shield.lineTo(-15,6);shield.close();c.drawPath(shield,paint);
+                } c.restore();
+            }
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setColor(0xBB08151E);paint.setStrokeWidth(7);
+            c.drawCircle(x,y,36,paint);
+            paint.setColor(col);paint.setStrokeWidth(5);
+            float remaining=Math.min(1,Math.max(0,item.life/Game.Powerup.LIFETIME));
+            c.drawArc(new RectF(x-36,y-36,x+36,y+36),-90,360*remaining,false,paint);
+            paint.setStyle(Paint.Style.FILL);
         }
 
         private void drawMine(Canvas c, Game.Mine m) {
@@ -1788,6 +1859,16 @@ public class MainActivity extends Platform implements Net.Listener {
                 paint.setStrokeWidth(5f);
                 paint.setColor(0xAA66CCFF);
                 c.drawCircle(r.rx, r.ry, 72f + (float) Math.sin(timeSec * 8) * 4f, paint);
+                paint.setStyle(Paint.Style.FILL);
+            }
+            // Escudo coletável: arco ciano encolhe conforme absorve dano.
+            if(r.pickupShield>0 && r.pickupShieldTime>0){
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setColor(0x5545BEFF); paint.setStrokeWidth(4);
+                c.drawCircle(r.rx,r.ry,80,paint);
+                paint.setColor(0xDD66DDFF);paint.setStrokeWidth(8);
+                float frac=Math.min(1,r.pickupShield/Game.Powerup.SHIELD_HP);
+                c.drawArc(new RectF(r.rx-80,r.ry-80,r.rx+80,r.ry+80),-90,360*frac,false,paint);
                 paint.setStyle(Paint.Style.FILL);
             }
             // atordoado: estrelas girando
@@ -2025,9 +2106,9 @@ public class MainActivity extends Platform implements Net.Listener {
             }
             drawCenteredFit(c, sb.toString().trim(), w / 2f, h * 0.785f, w * 0.94f, h * 0.040f, h * 0.025f);
             // pontuação total (multiplayer com pessoas; treino não conta)
-            if (game.training) {
+            if (game.training || !game.rankedMatch) {
                 textPaint.setColor(0xFF9FB0C6);
-                drawCenteredFit(c, "Treino contra IA não conta pontos na tabela.",
+                drawCenteredFit(c, game.training?"Treino contra IA não conta pontos na tabela.":"Partida sem outro humano não conta pontos.",
                     w / 2f, h * 0.835f, w * 0.94f, h * 0.034f, h * 0.024f);
             } else {
                 textPaint.setColor(0xFFFFE28A);
@@ -2116,6 +2197,7 @@ public class MainActivity extends Platform implements Net.Listener {
                 case "treino":
                     // Nova sessão começa com obstáculos ligados; revanche conserva as escolhas.
                     trainObstacles = true;
+                    trainPowerups = false;
                     screen = Screen.TRAIN_SETUP;
                     break;
                 case "pontuacao": screen = Screen.SCORE; break;
@@ -2126,9 +2208,14 @@ public class MainActivity extends Platform implements Net.Listener {
                     prefs.edit().putBoolean("mudo", audio.muted).apply();
                     break;
                 case "obstaculos":
-                    if (net.isHost && game.phase == Game.PH_LOBBY) {
-                        game.obstaclesEnabled = !game.obstaclesEnabled;
+                case "powerups":
+                case "preencherBots":
+                    if (screen == Screen.LOBBY && net.isHost && game.phase == Game.PH_LOBBY) {
+                        if (id.equals("obstaculos")) game.obstaclesEnabled = !game.obstaclesEnabled;
+                        else if (id.equals("powerups")) game.powerupsEnabled = !game.powerupsEnabled;
+                        else game.fillBots = !game.fillBots;
                         net.broadcastLobby();
+                        net.broadcastState();
                     }
                     break;
                 case "iniciar": hostStartMatch(); break;
@@ -2156,6 +2243,9 @@ public class MainActivity extends Platform implements Net.Listener {
                 case "retomarTreino": setTrainingPaused(false); break;
                 case "treinoObstaculos":
                     if (screen == Screen.TRAIN_SETUP) trainObstacles = !trainObstacles;
+                    break;
+                case "treinoPowerups":
+                    if (screen == Screen.TRAIN_SETUP) trainPowerups = !trainPowerups;
                     break;
                 case "dificuldade0": case "dificuldade1": case "dificuldade2":
                     if (screen == Screen.TRAIN_SETUP)
