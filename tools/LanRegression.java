@@ -81,8 +81,8 @@ public class LanRegression extends Regression {
             await(() -> host.allClientsEntered() && a.robots[1].jx==1 && a.robots[1].wantP1,"controle");
             synchronized(lock) {
                 a.phase=Game.PH_FIGHT;
-                a.robots[1].type=2; a.robots[1].wantP1=false;
-                a.players[1].type=2;
+                a.robots[1].type=3; a.robots[1].wantP1=false;
+                a.players[1].type=3;
                 // Bots não interferem no teste do input remoto.
                 for(int i=2;i<4;i++) a.players[i].ai=false;
                 guest.sendInput(1,0,false,false,true);
@@ -98,7 +98,7 @@ public class LanRegression extends Regression {
                 a.update(.02f);
                 host.broadcastState();
             }
-            await(() -> !b.timeStopped(),"fim da suspensão sincronizado");
+            await(() -> !b.timeStopped() && b.timeStopGrace>0,"fim da suspensão e intervalo sincronizados");
             synchronized (lock) {
                 for(int i=2;i<4;i++) a.players[i].ai=true;
                 a.phase=Game.PH_COUNTDOWN;
