@@ -6,8 +6,8 @@ import java.util.Random;
 
 /** Simulação autoritativa do S.M.A.S.H. (roda no host; no treino, no próprio aparelho). */
 public class Game {
-    public static final String VERSION = "2.3";
-    public static final int VERSION_CODE = 14;
+    public static final String VERSION = "2.4";
+    public static final int VERSION_CODE = 15;
     public static final float ARENA_W = 1600f, ARENA_H = 1000f, WALL = 52f;
     public static final int MAX_PLAYERS = 4;
 
@@ -24,9 +24,17 @@ public class Game {
     public static final String[] TYPE_NAMES = {"TRITURADOR", "MARTELO", "LANÇADOR", "TESLA"};
     public static final String[] TYPE_DESC = {
         "Serra frontal + Turbo", "Martelada frontal + Onda de choque",
-        "Míssil teleguiado + Mina terrestre", "Arco elétrico + Pulso EMP"};
+        "Míssil + Mina + Parar o tempo", "Arco elétrico + Pulso EMP"};
     public static final String[][] POWER_NAMES = {
-        {"SERRA", "TURBO"}, {"MARTELO", "ONDA"}, {"MÍSSIL", "MINA"}, {"ARCO", "EMP"}};
+        {"SERRA", "TURBO"}, {"MARTELO", "ONDA"}, {"MÍSSIL", "MINA", "TEMPO"}, {"ARCO", "EMP"}};
+    // Terceiro poder exclusivo do Lançador. O tempo da arena é suspenso,
+    // sem suspender a rede, a partida ou o próprio Lançador.
+    public static final float TIME_STOP_DURATION = 2.5f, TIME_STOP_COOLDOWN = 18f;
+    public int timeStopOwner = -1;
+    public float timeStopLeft;
+    public boolean timeStopped() { return timeStopLeft > 0 && timeStopOwner >= 0; }
+    public boolean frozen(Robot r) { return timeStopped() && r != null && r.slot != timeStopOwner; }
+    private void endTimeStop() { timeStopLeft = 0; timeStopOwner = -1; }
     public static final float ARC_RADIUS = 330f, CHAIN_RADIUS = 260f, EMP_RADIUS = 270f;
     // A cabeça desce sobre uma área curta à frente, não ao redor do robô.
     public static final float HAMMER_REACH = 100f, HAMMER_RADIUS = 29f;
@@ -55,7 +63,7 @@ public class Game {
     public static final int EV_HIT = 1, EV_EXPLOSION = 2, EV_SAW = 3, EV_TURBO = 4, EV_HAMMER = 5,
         EV_WAVE = 6, EV_MISSILE = 7, EV_MINE = 8, EV_TESLA = 9, EV_EMP = 10, EV_DAMAGE = 11,
         EV_COUNT = 12, EV_GO = 13, EV_VICTORY = 14, EV_MINE_BOOM = 15,
-        EV_PICKUP_HEALTH = 16, EV_PICKUP_SHIELD = 17;
+        EV_PICKUP_HEALTH = 16, EV_PICKUP_SHIELD = 17, EV_TIME_STOP = 18;
 
     public static class Player {
         public int slot; public String name = "?"; public int type = 0;
@@ -73,13 +81,13 @@ public class Game {
         public float rx, ry, rangle;              // posicao renderizada (interpolada no cliente)
         public float hp, maxHp;
         public boolean alive = true;
-        public float cd1, cd2;                    // segundos restantes
+        public float cd1, cd2, cd3;                    // segundos restantes
         public float sawTime, shieldTime, stunTime, hitFlash;
         // Escudo coletável independente da habilidade de Tesla: reserva finita e prazo.
         public float pickupShield, pickupShieldTime;
         public float hammerAge = -1f; // estado autoritativo da animação
         public float jx, jy;                      // input atual
-        public boolean wantP1, wantP2;
+        public boolean wantP1, wantP2, wantP3;
         public float aiThink, aiTx, aiTy;
         public float radius() { return 46f; }
     }
@@ -259,6 +267,7 @@ public class Game {
     // ---------------- preparação de 15 s (v1.6, só multiplayer) ----------------
     /** INICIAR confirma o host e preserva os aceites dos convidados. */
     public void startPreparation() {
+        endTimeStop();
         phase = PH_PREP;
         rankedMatch = false;
         phaseTimer = PREP_SECONDS;
@@ -337,6 +346,7 @@ public class Game {
     }
 
     public void startRound() {
+        endTimeStop();
         round++;
         projectiles.clear(); mines.clear(); powerups.clear();
         powerupWait = powerupsEnabled ? randomPowerupWait() : 0;
@@ -375,6 +385,9 @@ public class Game {
     }
 
     public void setInput(int slot, float jx, float jy, boolean p1, boolean p2) {
+        setInput(slot, jx, jy, p1,p2,false);
+    }
+    public void setInput(int slot, float jx, float jy, boolean p1, boolean p2, boolean p3) {
         if (slot < 0 || slot >= MAX_PLAYERS || robots[slot] == null) return;
         Robot r = robots[slot];
         if (Float.isNaN(jx) || Float.isInfinite(jx)) jx = 0;
@@ -382,8 +395,10 @@ public class Game {
         float m = (float) Math.hypot(jx, jy);
         if (m > 1f) { jx /= m; jy /= m; }
         r.jx = jx; r.jy = jy;
+        if (frozen(r)) return; // não enfileira poderes durante a suspensão
         if (p1) r.wantP1 = true;
         if (p2) r.wantP2 = true;
+        if (p3 && r.type == 2) r.wantP3 = true;
     }
 
     private void emit(int code, float x, float y, float amount, int slot) {
@@ -422,17 +437,36 @@ public class Game {
         }
         if (phase != PH_FIGHT) return;
 
+        if (timeStopped() && (robots[timeStopOwner] == null || !robots[timeStopOwner].alive
+                || (timeStopLeft -= dt) <= 0)) endTimeStop();
+
         for (int i = 0; i < MAX_PLAYERS; i++)
             for (int j = 0; j < MAX_PLAYERS; j++)
-                if (pairHitCd[i][j] > 0) pairHitCd[i][j] -= dt;
+                if (pairHitCd[i][j] > 0 && (!timeStopped() || i == timeStopOwner || j == timeStopOwner)) pairHitCd[i][j] -= dt;
 
         for (Robot r : robots) {
             if (r == null || !r.alive) continue;
+            if (frozen(r)) { r.wantP1 = r.wantP2 = r.wantP3 = false; continue; }
             Player p = players[r.slot];
             if (p != null && p.ai) aiControl(r, dt);
             if (p != null && !p.connected && !p.ai) { r.jx = 0; r.jy = 0; }
+        }
+        // Resolve o novo poder antes de executar outros ataques neste quadro.
+        // Um único Lançador pode suspender o tempo; ninguém encadeia o efeito.
+        for (Robot r : robots) if (r != null && r.alive && r.wantP3) {
+            r.wantP3 = false;
+            if (!timeStopped() && r.type == 2 && r.stunTime <= 0 && r.cd3 <= 0) {
+                timeStopOwner = r.slot; timeStopLeft = TIME_STOP_DURATION;
+                r.cd3 = TIME_STOP_COOLDOWN + dt;
+                emit(EV_TIME_STOP, r.x, r.y, TIME_STOP_DURATION, r.slot);
+            }
+        }
+        for (Robot r : robots) {
+            if (r == null || !r.alive) continue;
+            if (frozen(r)) { r.wantP1 = r.wantP2 = r.wantP3 = false; continue; }
             if (r.cd1 > 0) r.cd1 -= dt;
             if (r.cd2 > 0) r.cd2 -= dt;
+            if (r.cd3 > 0) r.cd3 = Math.max(0, r.cd3 - dt);
             if (r.sawTime > 0) r.sawTime -= dt;
             if (r.shieldTime > 0) r.shieldTime -= dt;
             if (r.pickupShieldTime > 0) {
@@ -447,22 +481,26 @@ public class Game {
         updateRobots(dt, true);
         collideRobots();
         for (Obstacle o : obstacles) {
-            if (o.type == Obstacle.FIRE) updateFire(o, dt);
+            if (o.type == Obstacle.FIRE) { if (!timeStopped()) updateFire(o, dt); }
             else for (Robot r : robots) {
-                if (r == null || !r.alive) continue;
+                if (r == null || !r.alive || frozen(r)) continue;
                 collideObstacle(o, r);
                 r.rx = r.x; r.ry = r.y;
             }
         }
-        updateHammers(dt);
-        sawDamage(dt);
-        updateProjectiles(dt);
-        updateMines(dt);
+        if (!timeStopped()) {
+            updateHammers(dt);
+            sawDamage(dt);
+            updateProjectiles(dt);
+            updateMines(dt);
+        }
 
         int alive = 0, lastAlive = -1;
         for (Robot r : robots) if (r != null && r.alive) { alive++; lastAlive = r.slot; }
-        if (alive > 1) updatePowerups(dt);
+        if (alive > 1) updatePowerups(timeStopped() ? 0 : dt);
+        if (timeStopped() && !robots[timeStopOwner].alive) endTimeStop();
         if (alive <= 1 && playerCount() >= 2) {
+            endTimeStop();
             powerups.clear();
             for (Robot r : robots) if (r != null) r.pickupShield = r.pickupShieldTime = 0;
             roundWinner = alive == 1 ? lastAlive : -1;
@@ -519,6 +557,7 @@ public class Game {
         }
         // Um item por vez. Se ninguém alcançar em seis segundos, a oportunidade some.
         if (powerups.isEmpty()) {
+            if (dt <= 0) return;
             powerupWait -= dt;
             if (powerupWait <= 0) {
                 Powerup p = spawnPowerup();
@@ -537,7 +576,7 @@ public class Game {
             Robot nearest = null;
             float best = Float.POSITIVE_INFINITY;
             for (Robot r : robots) {
-                if (r == null || !r.alive) continue;
+                if (r == null || !r.alive || frozen(r)) continue;
                 float d = (float)Math.hypot(r.x-p.x,r.y-p.y);
                 if (d <= r.radius() + Powerup.RADIUS && d < best) {
                     nearest = r; best = d;
@@ -561,7 +600,7 @@ public class Game {
 
     private void updateRobots(float dt, boolean control) {
         for (Robot r : robots) {
-            if (r == null || !r.alive) continue;
+            if (r == null || !r.alive || frozen(r)) continue;
             if (control && r.stunTime <= 0 && (r.hammerAge < 0 || r.hammerAge >= HAMMER_IMPACT)) {
                 float mag = (float) Math.hypot(r.jx, r.jy);
                 if (mag > 0.12f) {
@@ -656,6 +695,28 @@ public class Game {
                 float min = a.radius() + b.radius();
                 if (dist >= min || dist < 0.01f) continue;
                 float nx = dx / dist, ny = dy / dist;
+                // Robôs congelados são sólidos e não perdem sua velocidade
+                // original. Somente o robô livre se separa do contato.
+                if (frozen(a) || frozen(b)) {
+                    if (frozen(a) && frozen(b)) continue;
+                    Robot moving = frozen(a) ? b : a, fixed = moving == a ? b : a;
+                    float sx = moving == a ? -nx : nx, sy = moving == a ? -ny : ny;
+                    moving.x += sx * (min-dist); moving.y += sy * (min-dist);
+                    moving.rx = moving.x; moving.ry = moving.y;
+                    float impact = -(moving.vx*sx+moving.vy*sy);
+                    if (impact > 0) {
+                        moving.vx += sx * impact * 1.45f; moving.vy += sy * impact * 1.45f;
+                        if (impact > 150f && pairHitCd[i][j] <= 0) {
+                            pairHitCd[i][j]=pairHitCd[j][i]=.35f;
+                            float dmg=(impact-150f)*.045f;
+                            float shown=damageShown(fixed,dmg,moving.slot);
+                            damageShown(moving,dmg*.35f,fixed.slot);
+                            emit(EV_HIT,fixed.x,fixed.y,dmg,fixed.slot);
+                            if (shown >= 3) emit(EV_DAMAGE,fixed.x,fixed.y-50,shown,fixed.slot);
+                        }
+                    }
+                    continue;
+                }
                 float overlap = (min - dist) / 2f;
                 float ma = TYPE_MASS[a.type], mb = TYPE_MASS[b.type];
                 a.x -= nx * overlap * (mb / (ma + mb)) * 2f * 0.5f;
@@ -969,6 +1030,8 @@ public class Game {
                 }
                 if (use) r.wantP1 = true;
             }
+            if (r.type == 2 && r.cd3 <= 0 && !timeStopped() && dist < 480f
+                    && rnd.nextFloat() < difficulty.power2Chance * .45f) r.wantP3 = true;
             if (r.cd2 <= 0 && rnd.nextFloat() < difficulty.power2Chance) {
                 boolean use = false;
                 switch (r.type) {

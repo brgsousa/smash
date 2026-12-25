@@ -226,6 +226,14 @@ public class DesktopRegression {
             click(.5,.57,1);
             check(!(boolean)get("trainPaused"),"continuar");
             practice.phase=Game.PH_FIGHT;
+            practice.robots[0].type=2;
+            render("lancador-tres-poderes");
+            key(KeyEvent.VK_L);
+            check((boolean)get("pressP3"),"tecla L ativa terceiro poder");
+            practice.setInput(0,0,0,false,false,true);
+            practice.update(.02f);
+            check(practice.timeStopped() && practice.timeStopOwner==0,"tempo congelado no treino");
+            render("tempo-parado");
             practice.robots[0].cd1=2f;
             app.pauseGame(); // Android onPause / minimização
             check((boolean)get("trainPaused"),"pausa automática ao minimizar");
