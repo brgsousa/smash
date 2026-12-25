@@ -233,7 +233,7 @@ public class Net {
                                     && !game.matchId.isEmpty() && f[7].equals(game.matchId)) {
                                 enteredSlots.add(slot);
                                 game.setInput(slot, Float.parseFloat(f[3]), Float.parseFloat(f[4]),
-                                    f[5].equals("1"), f[6].equals("1"), f.length > 8 && f[8].equals("1"));
+                                    f[5].equals("1"), f[6].equals("1"));
                             }
                             // cliente na arena mas host voltou ao lobby
                             // (revanche): devolve o lobby para ele acompanhar
@@ -452,7 +452,7 @@ public class Net {
               .append(fmt(r.cd1)).append(",").append(fmt(r.cd2)).append(",")
               .append(r.shieldTime > 0 ? 1 : 0).append(",").append(r.stunTime > 0 ? 1 : 0).append(",")
               .append(r.sawTime > 0 ? 1 : 0).append(",").append(Math.round(r.hammerAge*1000)).append(",").append(fmt(r.pickupShield))
-              .append(",").append(Math.round(r.pickupShieldTime*1000)).append(",").append(fmt(r.cd3));
+              .append(",").append(Math.round(r.pickupShieldTime*1000));
         }
         sb.append("|");
         first = true;
@@ -501,7 +501,6 @@ public class Net {
             first = false;
             sb.append(bot.slot).append(",").append(bot.name).append(",").append(bot.type);
         }
-        sb.append("|").append(game.timeStopOwner).append(",").append(Math.round(game.timeStopLeft*1000)).append(",").append(Math.round(game.timeStopGrace*1000));
         return sb.toString();
     }
 
@@ -649,7 +648,6 @@ public class Net {
         // LOBBY|phase|seq|matchId,timer,obstaculos;slot,nome,tipo,pronto,ia,vitorias,conectado,idCelular,pontosTotal;...
         if (f.length < 5 || !acceptSeq(parseLong(f[3]))) return false;
         game.phase = parseInt(f[2]);
-        if (game.phase != Game.PH_FIGHT) { game.timeStopOwner=-1; game.timeStopLeft=0; game.timeStopGrace=0; }
         String[] head = f[4].split(";", -1);
         if (head.length > 0) {
             String[] cab = head[0].split(",", -1);
@@ -733,7 +731,6 @@ public class Net {
                 r.hammerAge = c.length > 13 ? parseInt(c[13])/1000f : -1f;
                 r.pickupShield = c.length > 14 ? Math.max(0,parseFloat(c[14])) : 0f;
                 r.pickupShieldTime = c.length > 15 ? Math.max(0,parseInt(c[15])/1000f) : 0f;
-                r.cd3 = c.length > 16 ? Math.max(0,parseFloat(c[16])) : 0f;
             }
         }
         for (int i = 0; i < Game.MAX_PLAYERS; i++) if (!seen[i]) game.robots[i] = null;
@@ -797,21 +794,6 @@ public class Net {
                     game.powerups.add(new Game.Powerup(type,x,y,life));
             }
         }
-        game.timeStopOwner = -1; game.timeStopLeft = 0; game.timeStopGrace = 0;
-        if (game.phase == Game.PH_FIGHT && f.length > 19) {
-            String[] ts = f[19].split(",",-1);
-            if (ts.length >= 2) {
-                if (ts.length >= 3) game.timeStopGrace=Math.max(0,Math.min(Game.TIME_STOP_GRACE,parseInt(ts[2])/1000f));
-                int owner = parseInt(ts[0]); float left = parseInt(ts[1])/1000f;
-                if (owner >= 0 && owner < Game.MAX_PLAYERS && left > 0 &&
-                        game.robots[owner] != null && game.robots[owner].alive) {
-                    game.timeStopOwner=owner; game.timeStopLeft=Math.min(Game.TIME_STOP_DURATION,left);
-                    for (Game.Robot robot : game.robots) if (game.frozen(robot)) {
-                        robot.rx=robot.x; robot.ry=robot.y; robot.rangle=robot.angle;
-                    }
-                }
-            }
-        }
         return true;
     }
 
@@ -861,16 +843,13 @@ public class Net {
     }
 
     public void sendInput(float jx, float jy, boolean p1, boolean p2) {
-        sendInput(jx,jy,p1,p2,false);
-    }
-    public void sendInput(float jx, float jy, boolean p1, boolean p2, boolean p3) {
         if (isHost || socket == null || mySlot < 0 || hostAddr == null) return;
         // o ID da partida no INPUT é o ACK de entrada: o host sabe que
         // este celular já está na arena desta partida (v1.5)
         send(socket, MAGIC + "|INPUT|" + mySlot + "|"
             + String.format(Locale.US, "%.2f", jx) + "|" + String.format(Locale.US, "%.2f", jy)
             + "|" + (p1 ? 1 : 0) + "|" + (p2 ? 1 : 0)
-            + "|" + (game.matchId == null ? "" : game.matchId) + "|" + (p3 ? 1 : 0), hostAddr, hostPort);
+            + "|" + (game.matchId == null ? "" : game.matchId), hostAddr, hostPort);
     }
 
     /** ACK explícito ao entrar na arena (o INPUT periódico reforça). */

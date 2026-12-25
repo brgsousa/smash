@@ -64,7 +64,7 @@ public class MainActivity extends Platform implements Net.Listener {
 
     // input local
     private float joyX = 0, joyY = 0;
-    private boolean pressP1 = false, pressP2 = false, pressP3 = false;
+    private boolean pressP1 = false, pressP2 = false;
 
     @Override void initialize() {
         playerName = prefs.getString("nome", "Jogador");
@@ -129,12 +129,12 @@ public class MainActivity extends Platform implements Net.Listener {
 
     private void clearLocalControls() {
         joyX = joyY = 0;
-        pressP1 = pressP2 = pressP3 = false;
-        if (view != null) view.joyPointer = view.p1Pointer = view.p2Pointer = view.p3Pointer = -1;
+        pressP1 = pressP2 = false;
+        if (view != null) view.joyPointer = view.p1Pointer = view.p2Pointer = -1;
         if (game != null && game.training && game.robots[0] != null) {
             Game.Robot r = game.robots[0];
             r.jx = r.jy = 0;
-            r.wantP1 = r.wantP2 = r.wantP3 = false;
+            r.wantP1 = r.wantP2 = false;
         }
     }
 
@@ -160,9 +160,6 @@ public class MainActivity extends Platform implements Net.Listener {
     }
 
     void controls(float x, float y, boolean first, boolean second) {
-        controls(x,y,first,second,false);
-    }
-    void controls(float x, float y, boolean first, boolean second, boolean third) {
         synchronized (stateLock) {
             if (screen != Screen.GAME || trainPaused) return;
             joyX = x;
@@ -170,7 +167,6 @@ public class MainActivity extends Platform implements Net.Listener {
             if (game.phase == Game.PH_FIGHT) {
                 pressP1 |= first;
                 pressP2 |= second;
-                pressP3 |= third;
             }
         }
     }
@@ -529,8 +525,8 @@ public class MainActivity extends Platform implements Net.Listener {
                                         view.consumeEvents(true);
                                     }
                                 } else {
-                                    game.setInput(0, joyX, joyY, pressP1, pressP2, pressP3);
-                                    pressP1 = false; pressP2 = false; pressP3 = false;
+                                    game.setInput(0, joyX, joyY, pressP1, pressP2);
+                                    pressP1 = false; pressP2 = false;
                                     game.update(dt);
                                     netAcc += dt;
                                     if (!game.training && netAcc >= 0.04f) { // 25 Hz
@@ -550,8 +546,8 @@ public class MainActivity extends Platform implements Net.Listener {
                                 netAcc += dt;
                                 if (netAcc >= 0.04f) {
                                     netAcc = 0f;
-                                    net.sendInput(joyX, joyY, pressP1, pressP2, pressP3);
-                                    pressP1 = false; pressP2 = false; pressP3 = false;
+                                    net.sendInput(joyX, joyY, pressP1, pressP2);
+                                    pressP1 = false; pressP2 = false;
                                 }
                             } else if (screen == Screen.LOBBY && net.isHost && !game.training
                                     && game.phase == Game.PH_PREP) {
@@ -682,9 +678,9 @@ public class MainActivity extends Platform implements Net.Listener {
         private Bitmap arenaBmp, menuBmp;
         private final List<RectF> btnRects = new ArrayList<>();
         private final List<String> btnIds = new ArrayList<>();
-        private int joyPointer = -1, p1Pointer = -1, p2Pointer = -1, p3Pointer = -1;
+        private int joyPointer = -1, p1Pointer = -1, p2Pointer = -1;
         private float joyBaseX, joyBaseY, joyKnobX, joyKnobY;
-        private RectF p1Rect = new RectF(), p2Rect = new RectF(), p3Rect = new RectF();
+        private RectF p1Rect = new RectF(), p2Rect = new RectF();
         private float shake = 0f, timeSec = 0f;
         private String displayedIp;
         private long ipUpdatedAt;
@@ -742,7 +738,7 @@ public class MainActivity extends Platform implements Net.Listener {
             game.events.clear();
             Game.Event previousArc = null;
             for (Game.Event e : evs) {
-                audio.playEvent(e.code == Game.EV_TIME_STOP ? Game.EV_WAVE : e.code);
+                audio.playEvent(e.code);
                 switch (e.code) {
                     case Game.EV_EXPLOSION:
                         spawnExplosion(e.x, e.y, 90);
@@ -767,9 +763,6 @@ public class MainActivity extends Platform implements Net.Listener {
                             e.amount == 0 ? Game.ARC_RADIUS : e.amount < 3 ? Game.CHAIN_RADIUS : 0));
                         previousArc = e;
                         spawnSparks(e.x, e.y, 8, 0xFF99E6FF);
-                        break;
-                    case Game.EV_TIME_STOP:
-                        spawnRing(e.x,e.y,0xFFB19AFF);
                         break;
                     case Game.EV_PICKUP_HEALTH:
                     case Game.EV_PICKUP_SHIELD: {
@@ -815,7 +808,7 @@ public class MainActivity extends Platform implements Net.Listener {
         }
 
         void updateVisuals(float dt) {
-            if (!game.timeStopped() || screen != Screen.GAME) timeSec += dt;
+            timeSec += dt;
             if (screen != Screen.GAME || game.round != wreckRound) pulses.clear();
             for (Iterator<Pulse> it = pulses.iterator(); it.hasNext();) {
                 Pulse pulse = it.next();
@@ -859,7 +852,7 @@ public class MainActivity extends Platform implements Net.Listener {
             if (!net.isHost && !game.training) {
                 float f = Math.min(1f, dt * 14f);
                 for (Game.Robot r : game.robots) {
-                    if (r == null || game.frozen(r)) continue;
+                    if (r == null) continue;
                     r.rx += (r.x - r.rx) * f;
                     r.ry += (r.y - r.ry) * f;
                     r.rangle = Game.turnToward(r.rangle, r.angle, dt * 10f);
@@ -869,14 +862,14 @@ public class MainActivity extends Platform implements Net.Listener {
             // fumaca/fogo conforme dano + rastro de missil
             if (screen == Screen.GAME && game.phase == Game.PH_FIGHT) {
                 for (Game.Robot r : game.robots) {
-                    if (r == null || !r.alive || game.frozen(r)) continue;
+                    if (r == null || !r.alive) continue;
                     float frac = r.hp / Math.max(1f, r.maxHp);
                     if (frac < 0.45f && rnd.nextFloat() < dt * 22f) spawnSmoke(r.rx, r.ry, frac < 0.22f);
                     if (r.sawTime > 0 && rnd.nextFloat() < dt * 30f)
                         spawnSparks(r.rx + (float) Math.cos(r.rangle) * 80f,
                             r.ry + (float) Math.sin(r.rangle) * 80f, 2, 0xFFFFDD66);
                 }
-                if (!game.timeStopped()) for (Game.Projectile p : game.projectiles)
+                for (Game.Projectile p : game.projectiles)
                     if (rnd.nextFloat() < dt * 40f) spawnSmoke(p.x, p.y, true);
             }
             Iterator<Particle> it = particles.iterator();
@@ -1605,15 +1598,6 @@ public class MainActivity extends Platform implements Net.Listener {
             if(fpsSince==0||now-fpsSince>2_000_000_000L){fpsSince=now;fpsFrames=0;}
             fpsFrames++;
             if(now-fpsSince>=1_000_000_000L){fpsDisplay=(int)Math.round(fpsFrames*1e9/(now-fpsSince));fpsFrames=0;fpsSince=now;}
-            if (game.timeStopped()) {
-                uiRect(c,0,0,w,h,0x223D4B99);
-                RectF clock = new RectF(w*.335f,h*.143f,w*.665f,h*.245f);
-                uiPanel(c,clock,h*.018f,Math.max(1f,h*.003f),0xE51B2345,0xFFB4AEFF);
-                uiLabel(c,"TEMPO PARADO  •  "+String.format(java.util.Locale.US,"%.1f s",game.timeStopLeft),
-                    w*.5f,h*.194f,h*.035f,w*.30f,0xFFE2D9FF,Paint.Align.CENTER,true);
-                float frac=Math.max(0,Math.min(1,game.timeStopLeft/Game.TIME_STOP_DURATION));
-                uiRect(c,w*.35f,h*.219f,w*.35f+w*.30f*frac,h*.229f,0xFFB4AEFF);
-            }
             drawHud(c, w, h);
             if (game.phase == Game.PH_COUNTDOWN) drawCountdown(c, w, h);
             if (game.phase == Game.PH_ROUND_END) drawRoundEnd(c, w, h);
@@ -1865,8 +1849,7 @@ public class MainActivity extends Platform implements Net.Listener {
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(7f);
                 paint.setColor(0xCCFFE28A);
-                float sawClock=timeSec+(game.timeStopped() && !game.frozen(r) ? Game.TIME_STOP_DURATION-game.timeStopLeft : 0);
-                float start = (sawClock * 900f) % 360f;
+                float start = (timeSec * 900f) % 360f;
                 c.drawArc(new RectF(fx - 42, fy - 42, fx + 42, fy + 42), start, 250f, false, paint);
                 paint.setStyle(Paint.Style.FILL);
             }
@@ -1897,19 +1880,6 @@ public class MainActivity extends Platform implements Net.Listener {
                     double a = timeSec * 5 + i * 2.1;
                     c.drawText("★", r.rx + (float) Math.cos(a) * 44f, r.ry - 58f + (float) Math.sin(a) * 10f, textPaint);
                 }
-            }
-            if (game.timeStopped()) {
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(6f);
-                paint.setColor(game.frozen(r) ? 0xEEA5BCFF : 0xFFDBB3FF);
-                c.drawCircle(r.rx,r.ry,92,paint);
-                // Quatro marcas ao redor do anel indicam a suspensão temporal.
-                for (int i=0;i<4;i++) {
-                    double a=i*Math.PI/2;
-                    float x=(float)Math.cos(a),y=(float)Math.sin(a);
-                    c.drawLine(r.rx+84*x,r.ry+84*y,r.rx+99*x,r.ry+99*y,paint);
-                }
-                paint.setStyle(Paint.Style.FILL);
             }
             drawRobotHealth(c, r);
         }
@@ -1972,7 +1942,7 @@ public class MainActivity extends Platform implements Net.Listener {
             textPaint.setColor(0xFF76D9E3);
             if(fpsDisplay>0) c.drawText(fpsDisplay+" FPS",w*.945f,h*.12f,textPaint);
             Game.Robot me = (net.mySlot >= 0 && net.mySlot < 4) ? game.robots[net.mySlot] : null;
-            boolean iPlay = me != null && me.alive && game.phase == Game.PH_FIGHT && !trainPaused && !game.frozen(me);
+            boolean iPlay = me != null && me.alive && game.phase == Game.PH_FIGHT && !trainPaused;
             if (DESKTOP) {
                 textPaint.setTextAlign(Paint.Align.CENTER);
                 textPaint.setTextSize(h * 0.026f);
@@ -2005,28 +1975,17 @@ public class MainActivity extends Platform implements Net.Listener {
             }
             // botoes de poder
             float btnR = h * 0.105f;
-            boolean hasTime = me != null;
-            p3Rect.set(0,0,0,0);
-            float p3x = w*.915f, p3y = h*.53f;
             float p2x = w * 0.915f, p2y = h * 0.80f;
             float p1x = w * 0.775f, p1y = h * 0.865f;
             if (DESKTOP) {
                 p1x = p2x = w * 0.923f;
                 p1y = h * 0.38f;
                 p2y = h * 0.66f;
-                if (hasTime) {
-                    btnR = h*.095f;
-                    p1y=h*.30f; p2y=h*.55f; p3x=p2x; p3y=h*.80f;
-                }
             }
             p1Rect.set(p1x - btnR, p1y - btnR, p1x + btnR, p1y + btnR);
             p2Rect.set(p2x - btnR, p2y - btnR, p2x + btnR, p2y + btnR);
             drawPowerButton(c, p1x, p1y, btnR, 1, me, iPlay);
             drawPowerButton(c, p2x, p2y, btnR, 2, me, iPlay);
-            if (hasTime) {
-                p3Rect.set(p3x-btnR,p3y-btnR,p3x+btnR,p3y+btnR);
-                drawPowerButton(c,p3x,p3y,btnR,3,me,iPlay && game.canStopTime());
-            }
             // minha vida
             if (me != null) {
                 float bw = w * 0.30f, bh = h * 0.035f, x = w / 2f - bw / 2, y = h * (DESKTOP ? 0.96f : 0.945f);
@@ -2049,9 +2008,9 @@ public class MainActivity extends Platform implements Net.Listener {
 
         private void drawPowerButton(Canvas c, float cx, float cy, float r, int which, Game.Robot me, boolean enabled) {
             String label = me != null ? Game.POWER_NAMES[me.type][which - 1] : ("PODER " + which);
-            float cd = me == null ? 0 : (which == 1 ? me.cd1 : which == 2 ? me.cd2 : Math.max(me.cd3,game.timeStopGrace));
-            float cdMax = me == null ? 1 : (which == 1 ? Game.CD1[me.type] : which == 2 ? Game.CD2[me.type] : Game.TIME_STOP_COOLDOWN);
-            paint.setColor(cd > 0 || !enabled ? 0xAA2A2F3A : (which == 1 ? 0xD9C22E2E : which == 2 ? 0xD91E6FB8 : 0xDF7551C5));
+            float cd = me == null ? 0 : (which == 1 ? me.cd1 : me.cd2);
+            float cdMax = me == null ? 1 : (which == 1 ? Game.CD1[me.type] : Game.CD2[me.type]);
+            paint.setColor(cd > 0 ? 0xAA2A2F3A : (which == 1 ? 0xD9C22E2E : 0xD91E6FB8));
             c.drawCircle(cx, cy, r, paint);
             paint.setStyle(Paint.Style.STROKE); paint.setStrokeWidth(4f);
             paint.setColor(0xFFFFFFFF);
@@ -2069,7 +2028,7 @@ public class MainActivity extends Platform implements Net.Listener {
             c.drawText(fitText(label, r * 1.9f), cx, cy + r * 0.12f, textPaint);
             if (DESKTOP) {
                 textPaint.setTextSize(r * 0.25f);
-                c.drawText(which == 1 ? "J / ESQ." : which == 2 ? "K / DIR." : "L", cx, cy - r * 0.33f, textPaint);
+                c.drawText(which == 1 ? "J / ESQ." : "K / DIR.", cx, cy - r * 0.33f, textPaint);
             }
             if (cd > 0) {
                 textPaint.setTextSize(r * 0.30f);
@@ -2194,7 +2153,6 @@ public class MainActivity extends Platform implements Net.Listener {
                     if (screen == Screen.GAME) {
                         if (p1Rect.contains(x, y) && p1Pointer < 0) { p1Pointer = pid; pressP1 = true; return true; }
                         if (p2Rect.contains(x, y) && p2Pointer < 0) { p2Pointer = pid; pressP2 = true; return true; }
-                        if (p3Rect.contains(x, y) && p3Pointer < 0) { p3Pointer = pid; pressP3 = true; return true; }
                         if (x < w * 0.55f && joyPointer < 0) {
                             joyPointer = pid;
                             joyBaseX = x; joyBaseY = y; joyKnobX = x; joyKnobY = y;
@@ -2220,7 +2178,6 @@ public class MainActivity extends Platform implements Net.Listener {
                     if (pid == joyPointer) { joyPointer = -1; joyX = 0; joyY = 0; }
                     if (pid == p1Pointer) p1Pointer = -1;
                     if (pid == p2Pointer) p2Pointer = -1;
-                    if (pid == p3Pointer) p3Pointer = -1;
                 }
                 return true;
                 } catch (Throwable t) {
