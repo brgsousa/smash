@@ -80,7 +80,18 @@ public class LanRegression extends Regression {
             await(() -> b.powerups.isEmpty() && b.robots[1].pickupShield==0,"coleta/expiração sincronizada");
             synchronized (lock) { guest.sendInput(1,0,true,false,true,true); }
             await(() -> host.allClientsEntered() && a.robots[1].jx==1 && a.robots[1].wantP1 && a.robots[1].wantP3 && b.robots[1].cd3==9 && a.robots[1].wantP4 && b.robots[1].cd4==23,"controle e superpoder");
+            synchronized(lock){
+                a.phase=Game.PH_FIGHT;
+                Game.Robot r=a.robots[1];r.wantP1=r.wantP2=r.wantP3=false;r.cd1=0;r.cd2=2;r.cd3=5;r.cd4=0;
+                r.stunTime=0;
+                a.update(.1f);
+                host.broadcastState();
+            }
+            await(()->b.robots[1].cd4==Game.COMBO_CD && b.robots[1].cd1==0
+                    && Math.abs(b.robots[1].cd2-1.9f)<.011 && Math.abs(b.robots[1].cd3-4.9f)<.011,
+                    "combo preserva recargas no cliente");
             synchronized (lock) {
+                if(a.round==1){a.phase=Game.PH_COUNTDOWN;a.phaseTimer=3.6f;}
                 finishRound(a, 1);
                 finishRound(a, 1);
                 host.broadcastState();

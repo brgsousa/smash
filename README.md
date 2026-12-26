@@ -4,7 +4,7 @@ Combate de robôs com visão de cima para Android 7.0 ou superior e Windows 10/1
 Treine contra a IA ou jogue com 2 a 4 pessoas na mesma rede local. Todos os dispositivos
 precisam usar a **mesma versão** do jogo.
 
-**Versão 2.8** · `versionCode 19` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+**Versão 2.9** · `versionCode 20` · `com.bruno.smash` · minSdk 24 · targetSdk 34
 
 ## Baixar para Android
 
@@ -12,7 +12,7 @@ Baixe o APK assinado na [página da versão mais recente](https://github.com/brg
 
 ## Jogar no Windows
 
-Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v2.8-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
+Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v2.9-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
 Mantenha `smash.jar` e `runtime` junto ao executável. O jogo inclui o Java,
 abre em janela redimensionável e aceita um jogador por computador.
 
@@ -69,7 +69,7 @@ Vitórias em rounds e treinos contra a IA não somam pontos.
 | LANÇADOR | 105 | Míssil teleguiado | Mina terrestre (até 3, explode ao encostar) | SALTO: teletransporte para um ponto livre à frente (11 s) |
 | TESLA | 110 | Arco elétrico em cadeia (até 3 robôs) | Pulso EMP (atordoa perto + escudo) | DRENO: absorve até 16 HP de um adversário próximo (14 s) |
 
-**COMBO:** disponível para todos os robôs, aciona os três poderes individuais com um toque, mesmo durante suas recargas. Recarga própria de 26 s, reinicia as recargas individuais e respeita alcance, limite de minas e destino livre. A onda do Martelo acompanha o impacto da martelada.
+**COMBO:** disponível para todos os robôs, aciona os três poderes individuais com um toque, mesmo durante suas recargas. Recarga própria de 26 s, não altera as recargas individuais e respeita alcance, limite de minas e destino livre. A onda do Martelo acompanha o impacto da martelada.
 
 No treino DIFÍCIL, os bots tomam decisões mais rápidas, atacam com mais precisão e contornam as rodas de espinhos, antecipando sua inércia.
 
@@ -110,7 +110,7 @@ Com JDK 21, se o D8 do Build Tools 34 falhar, use o Build Tools 36.1.0:
 ANDROID_BUILD_TOOLS_VERSION=36.1.0 bash ./build-manual.sh
 ```
 
-O script verifica a assinatura e gera `smash-v2.8.apk`
+O script verifica a assinatura e gera `smash-v2.9.apk`
 na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
 
 **Para manter o nickname e a pontuação**, atualize o jogo por cima da instalação
@@ -226,6 +226,7 @@ de Canvas usadas pelas telas compartilhadas. O lançador nativo fica em `desktop
 
 ## Histórico de versões
 
+- **v2.9** (versionCode 20, 26/12/2026) — O COMBO recarrega de forma independente; não consome os outros poderes e preserva os tempos restantes.
 - **v2.8** (versionCode 19, 26/12/2026) — COMBO roxo (3 em 1) específico de cada chassi, recarga de 26 s, IA e LAN.
 - **v2.7** (versionCode 18, 25/12/2026) — Terceiro poder exclusivo de cada robô, com efeitos, recarga, IA e sincronização LAN. O poder de tempo continua removido.
 - **v2.6** (versionCode 17, 25/12/2026) — Retirado o poder de parar o tempo de todos os robôs; dois poderes originais por robô, mantida a IA difícil com desvio de espinhos.

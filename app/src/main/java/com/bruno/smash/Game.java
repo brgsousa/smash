@@ -6,8 +6,8 @@ import java.util.Random;
 
 /** Simulação autoritativa do S.M.A.S.H. (roda no host; no treino, no próprio aparelho). */
 public class Game {
-    public static final String VERSION = "2.8";
-    public static final int VERSION_CODE = 19;
+    public static final String VERSION = "2.9";
+    public static final int VERSION_CODE = 20;
     public static final float ARENA_W = 1600f, ARENA_H = 1000f, WALL = 52f;
     public static final int MAX_PLAYERS = 4;
 
@@ -85,7 +85,7 @@ public class Game {
         public float hammerAge = -1f; // estado autoritativo da animação
         public float jx, jy;                      // input atual
         public boolean wantP1, wantP2, wantP3, wantP4;
-        boolean comboWave;
+        boolean comboWave, queuedHammer, queuedComboWave;
         public float aiThink, aiTx, aiTy;
         public float radius() { return 46f; }
     }
@@ -712,7 +712,7 @@ public class Game {
             if (r == null || !r.alive || r.hammerAge < 0) continue;
             float before = r.hammerAge;
             if (before < HAMMER_IMPACT && r.stunTime > 0) {
-                r.hammerAge = -1; r.comboWave=false; continue;
+                r.hammerAge = -1; r.comboWave=r.queuedHammer=r.queuedComboWave=false; continue;
             }
             r.hammerAge += dt;
             if (before < HAMMER_IMPACT && r.hammerAge >= HAMMER_IMPACT) {
@@ -730,8 +730,27 @@ public class Game {
                 }
                 if(r.comboWave) { r.comboWave=false; hammerWave(r); }
             }
-            if (r.hammerAge >= HAMMER_DURATION) r.hammerAge = -1;
+            if (r.hammerAge >= HAMMER_DURATION) {
+                r.hammerAge = -1;
+                if (r.queuedHammer) {
+                    boolean wave = r.queuedComboWave;
+                    r.queuedHammer=r.queuedComboWave=false;
+                    if (r.stunTime<=0) startHammer(r,wave);
+                }
+            }
         }
+    }
+
+    private void startHammer(Robot r, boolean wave) {
+        if (r.hammerAge>=0) {
+            // Não cancela a martelada em andamento quando o outro botão é usado.
+            r.queuedHammer=true;
+            r.queuedComboWave |= wave;
+            return;
+        }
+        r.hammerAge=0;
+        r.comboWave=wave;
+        r.vx*=.42f; r.vy*=.42f;
     }
 
     private void sawDamage(float dt) {
@@ -794,9 +813,7 @@ public class Game {
             case 1: // MARTELO
                 if (which == 1) {
                     r.cd1 = CD1[1];
-                    r.hammerAge = 0f;
-                    // Compromete a direção do golpe durante a preparação.
-                    r.vx *= .42f; r.vy *= .42f;
+                    startHammer(r,false);
                 } else {
                     r.cd2 = CD2[1]; hammerWave(r);
                 }
@@ -876,27 +893,27 @@ public class Game {
         }
     }
 
-    /** Um acionamento, três habilidades. Recarga própria e recarga normal reiniciada.
+    /** Um acionamento, três habilidades. Apenas a recarga do COMBO é alterada.
      *  Mantém as restrições físicas (alvo, destino livre e limite de minas).
      *  A onda do martelo sai no impacto, para não afastar o alvo antes do golpe. */
     private boolean useCombo(Robot r) {
         if (phase!=PH_FIGHT || !r.alive || r.stunTime>0 || r.cd4>0) return false;
         r.cd4=COMBO_CD;
         emit(EV_COMBO,r.x,r.y,0,r.slot);
+        // Guarda timers já atualizados neste frame: poderes prontos seguem prontos,
+        // e poderes em recarga continuam de onde estavam.
+        float oldCd1=r.cd1,oldCd2=r.cd2,oldCd3=r.cd3;
         r.cd1=r.cd2=r.cd3=0;
         if (r.type==1) {
             useSuper(r);
-            usePower(r,1);
-            r.cd2=CD2[1];
-            r.comboWave=true;
+            startHammer(r,true);
         } else if (r.type==3) {
             // Dreno primeiro para aproveitar energia antes que o arco derrube o alvo.
             useSuper(r); usePower(r,1); usePower(r,2);
         } else {
             usePower(r,1); usePower(r,2); useSuper(r);
         }
-        // Mesmo se um ataque não encontra alvo, o combo não dá recargas grátis.
-        r.cd1=CD1[r.type];r.cd2=CD2[r.type];r.cd3=CD3[r.type];
+        r.cd1=oldCd1; r.cd2=oldCd2; r.cd3=oldCd3;
         return true;
     }
 
