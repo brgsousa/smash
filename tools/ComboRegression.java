@@ -8,11 +8,11 @@ public class ComboRegression {
             Game g=SuperRegression.setup(type,type==1?705:type==2?1250:805,500);
             Game.Robot r=g.robots[0],o=g.robots[1];
             r.hp=r.maxHp-25;
-            r.cd1=3;r.cd2=3;r.cd3=3;
+            r.cd1=0;r.cd2=2;r.cd3=5;
             g.events.clear();
             activate(g);
             check(ev(g,Game.EV_COMBO)&&r.cd4==Game.COMBO_CD,"combo "+type);
-            check(r.cd1==Game.CD1[type]&&r.cd2==Game.CD2[type]&&r.cd3==Game.CD3[type],"recargas "+type);
+            check(r.cd1==0&&Math.abs(r.cd2-1.98f)<.001&&Math.abs(r.cd3-4.98f)<.001,"recargas preservadas "+type);
             switch(type){
                 case 0: check(r.sawTime>0&&r.vx>0&&o.vx<0&&ev(g,Game.EV_SAW)&&ev(g,Game.EV_TURBO)&&ev(g,Game.EV_VORTEX),"triturador 3 poderes");break;
                 case 1: check(r.shieldTime>0&&r.hammerAge>=0&&r.comboWave,"martelo prepara e protege"); SuperRegression.tick(g,.4f);check(ev(g,Game.EV_HAMMER)&&ev(g,Game.EV_WAVE)&&o.hp<o.maxHp-48&&!r.comboWave,"martelo impacto e onda");break;
@@ -22,6 +22,29 @@ public class ComboRegression {
             g.events.clear();activate(g);check(!ev(g,Game.EV_COMBO),"impede repetição");
             r.cd4=.01f;g.events.clear();activate(g);check(ev(g,Game.EV_COMBO),"recarga permite novamente");
             g.events.clear();r.cd4=0;r.stunTime=1;activate(g);check(!ev(g,Game.EV_COMBO)&&r.cd4==0,"atordoado não usa");
+        }
+        // Todos carregados antes do combo: os três continuam disponíveis, e
+        // cada outro botão inicia somente a própria recarga quando acionado.
+        for(int type=0;type<4;type++){
+            Game ready=SuperRegression.setup(type,type==1?705:type==2?1250:805,500);
+            Game.Robot bot=ready.robots[0];
+            activate(ready);
+            check(bot.cd1<=0&&bot.cd2<=0&&bot.cd3<=0&&bot.cd4==Game.COMBO_CD,"todos prontos após combo "+type);
+            ready.setInput(0,0,0,true,false,false,false);ready.update(.02f);
+            check(bot.cd1==Game.CD1[type]&&bot.cd2<=0&&bot.cd3<=0,"poder 1 ainda utilizável "+type);
+            if(type==1){
+                check(bot.queuedHammer&&bot.comboWave,"segunda martelada não cancela combo");
+                ready.events.clear();
+                SuperRegression.tick(ready,1.4f);
+                int hits=0;for(Game.Event e:ready.events)if(e.code==Game.EV_HAMMER&&e.slot==0)hits++;
+                check(hits==2,"dois impactos do martelo");
+            }
+            ready.setInput(0,0,0,false,true,false,false);ready.update(.02f);
+            check(bot.cd2==Game.CD2[type]&&bot.cd3<=0,"poder 2 ainda utilizável "+type);
+            if(type==2){bot.x=600;bot.y=500;bot.angle=0;ready.robots[1].x=1250;ready.robots[1].y=500;}
+            if(type==3){ready.robots[1].x=bot.x+205;ready.robots[1].y=bot.y;ready.robots[1].hp=125;}
+            ready.setInput(0,0,0,false,false,true,false);ready.update(.02f);
+            check(bot.cd3==Game.CD3[type],"poder 3 ainda utilizável "+type);
         }
         Game g=SuperRegression.setup(2,900,500);
         g.obstacles.add(new Game.Obstacle(Game.Obstacle.SPIKES,750,500));
