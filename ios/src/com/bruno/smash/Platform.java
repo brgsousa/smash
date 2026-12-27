@@ -45,6 +45,9 @@ abstract class Platform {
     }
     void setContentView(Surface panel){viewIOS=panel;}
     float controlDensity() { return 1f; }
+    boolean supportsUpdates(){return false;}
+    void checkUpdates(){}
+    void updateMenuEntered(){}
     boolean drawArena3D(ArenaScene scene) { return false; }
     Bitmap image(String name){return new Bitmap(name);}
     String sugerirNicknameDoAparelho(){return null;}

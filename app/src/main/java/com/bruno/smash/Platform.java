@@ -28,6 +28,7 @@ abstract class Platform extends Activity {
     static final boolean DESKTOP = false;
     SharedPreferences prefs;
     private ArenaGL arenaGL;
+    private AppUpdater updater;
     final Handler ui = new Handler(Looper.getMainLooper());
     boolean requestAddress() { return false; }
     abstract void initialize();
@@ -37,6 +38,10 @@ abstract class Platform extends Activity {
     abstract boolean back();
     abstract void registrarErro(String contexto, Throwable t);
     abstract void confirmarNome(String nome, boolean primeiraVez);
+    abstract boolean updateMenuAvailable();
+    boolean supportsUpdates(){return true;}
+    void checkUpdates(){if(updater!=null)ui.post(updater::manualCheck);}
+    void updateMenuEntered(){if(updater!=null)ui.postDelayed(updater::menuEntered,900);}
 
     static class Surface extends View {
         Surface(Context context) { super(context); }
@@ -71,13 +76,22 @@ abstract class Platform extends Activity {
         instalarRegistroDeErro();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         prefs = getSharedPreferences("smash", MODE_PRIVATE);
+        updater=new AppUpdater(this);
         initialize();
         hideSystemUi();
     }
 
-    @Override protected void onResume() { super.onResume(); if(arenaGL!=null) arenaGL.onResume(); hideSystemUi(); resumeGame(); }
-    @Override protected void onPause() { super.onPause(); pauseGame(); if(arenaGL!=null) arenaGL.onPause(); }
-    @Override protected void onDestroy() { closeGame(); super.onDestroy(); }
+    @Override protected void onResume() { super.onResume(); if(arenaGL!=null) arenaGL.onResume(); hideSystemUi(); resumeGame(); if(updater!=null)updater.resume(); }
+    @Override protected void onPause() { if(updater!=null)updater.pause(); super.onPause(); pauseGame(); if(arenaGL!=null) arenaGL.onPause(); }
+    @Override protected void onDestroy() { if(updater!=null)updater.dispose(); closeGame(); super.onDestroy(); }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(focused)updateMenuEntered();
+    }
+    @Override protected void onActivityResult(int request,int result,android.content.Intent data){
+        super.onActivityResult(request,result,data);
+        if(updater!=null)updater.activityResult(request,result);
+    }
     @Override public void onBackPressed() { if (!back()) super.onBackPressed(); }
 
     private void instalarRegistroDeErro() {
