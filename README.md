@@ -4,7 +4,7 @@ Combate de robôs com visão de cima para Android 7.0 ou superior e Windows 10/1
 Treine contra a IA ou jogue com 2 a 4 pessoas na mesma rede local. Todos os dispositivos
 precisam usar a **mesma versão** do jogo.
 
-**Versão 3.3** · `versionCode 24` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+**Versão 3.4** · `versionCode 25` · `com.bruno.smash` · minSdk 24 · targetSdk 34
 
 ## Baixar para Android
 
@@ -12,7 +12,7 @@ Baixe o APK assinado na [página da versão mais recente](https://github.com/brg
 
 ## Jogar no Windows
 
-Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v3.3-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
+Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v3.4-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
 Mantenha `smash.jar` e `runtime` junto ao executável. O jogo inclui o Java,
 abre em janela redimensionável e aceita um jogador por computador.
 
@@ -22,8 +22,9 @@ abre em janela redimensionável e aceita um jogador por computador.
 | Poder 1 | J | Botão esquerdo |
 | Poder 2 | K | Botão direito |
 | Superpoder | L | Botão dourado na tela |
+| COMBO (quando ativado) | U | Botão roxo na tela |
 | Voltar ao menu | Esc | Sair |
-| Fechar pelo menu | Esc | Fechar janela |
+| Fechar pelo menu | Esc | SAIR DO JOGO / Fechar janela |
 
 O PC pode criar ou procurar partidas com Android na mesma LAN. O jogo usa UDP
 47777 e 47778. A descoberta depende de broadcast na rede local. Cada perfil
@@ -47,6 +48,7 @@ PC e celular têm identidades distintas na mesma classificação.
    O host pode cancelar a preparação. Ao fim do prazo, todos entram com o robô escolhido.
    No **treino**, escolha de 1 a 3 bots, ligue ou desligue obstáculos, power-ups e COMBO e selecione
    FÁCIL, MÉDIO (IA da v1.8, padrão) ou DIFÍCIL. As opções ficam mantidas nas revanches.
+   No menu principal, **SAIR DO JOGO** encerra o aplicativo no Android e Windows.
 4. **Partida** — Na melhor de 3, quem vence os dois primeiros rounds é campeão
    por **2 a 0**. Se ficar 1 a 1, a partida segue para o terceiro round.
    Se ainda não houver um líder isolado com pelo menos duas vitórias, há rounds
@@ -129,7 +131,7 @@ Com JDK 21, se o D8 do Build Tools 34 falhar, use o Build Tools 36.1.0:
 ANDROID_BUILD_TOOLS_VERSION=36.1.0 bash ./build-manual.sh
 ```
 
-O script verifica a assinatura e gera `smash-v3.3.apk`
+O script verifica a assinatura e gera `smash-v3.4.apk`
 na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
 
 **Para manter o nickname e a pontuação**, atualize o jogo por cima da instalação
@@ -204,10 +206,35 @@ com arena estática e retratos atualizados; os efeitos em tempo real são do And
 a simulação, a rede e os controles são compartilhados e não foram reescritos.
 Em Android que não inicializar GL, o renderer Canvas continua disponível.
 
-A trilha original continua incluída. No Android, recursos opcionais `musica_1`,
-`musica_2` e `musica_3` em `res/raw` entram automaticamente numa fila
-aleatória sem repetir a última faixa na transição. Essas três músicas novas
-ainda precisam ser fornecidas; sem elas, a música legada toca em loop.
+### Trilha sonora — Forjas de Aço (v3.4)
+
+Três músicas instrumentais originais em estéreo, com arranjos diferentes de
+sintetizadores, bateria, baixo e orquestra híbrida:
+
+- **Forja elétrica** — 126 BPM, 1 min 17,5 s; batida industrial e sintetizadores.
+- **Circuito de fuga** — 144 BPM, 1 min 08 s; breakbeat mais acelerado.
+- **Horizonte de ferro** — 112 BPM, 1 min 18,5 s; atmosfera e metais híbridos.
+
+As faixas Vorbis em `res/raw/musica_*.ogg` ocupam cerca de 2 MiB e tocam em
+ordem aleatória, sem repetir a faixa anterior. A música antiga só é usada
+como reserva quando a nova trilha não está disponível. O menu e o combate
+mantêm volumes próprios, com mudo e pausa. Há efeitos sonoros novos para os
+superpoderes, coletas e COMBO. `tools/gerar_trilhas.py` reproduz as composições
+originais com NumPy, SciPy e FFmpeg, sem amostras externas.
+
+O build Windows/iOS converte as três faixas para WAV usando FFmpeg quando
+disponível; sem FFmpeg, usa a trilha legada. Os WAVs de música convertidos são
+artefatos locais, não arquivos grandes versionados. No Android, os OGGs são
+usados diretamente.
+
+### Efeitos visuais de combate (v3.4)
+
+Os poderes têm efeitos próprios em camadas — brilhos, faíscas direcionais,
+fumaça texturizada, raios ramificados, ondas de choque, rastro do míssil,
+escudos distintos, espirais e efeitos de impacto. São desenhados em uma
+camada compartilhada por cima da arena; não alteram dano, alcance, recarga
+ou o protocolo de jogo. Texturas pequenas em cache, reutilização de objetos
+de partículas e limites globais de efeitos mantêm o custo controlado (320 partículas, 28 pulsos). Em desempenho sustentado abaixo de 40 FPS, o efeito reduz o orçamento para 180 partículas e simplifica detalhes; recupera a qualidade quando a taxa volta a 50 FPS. As sete texturas são geradas por `tools/gerar_vfx.py`. `tools/VfxRegression.java` testa as imagens de cada poder, a limpeza entre rounds, os limites e a recuperação de qualidade. `python3 tools/test_trilhas.py` testa os recursos de áudio e a rotação.
 
 ### Teste gráfico sem Android
 No Linux com EGL/GLES2 Mesa, Python, NumPy e Pillow:
@@ -249,7 +276,7 @@ de Canvas usadas pelas telas compartilhadas. O lançador nativo fica em `desktop
   Timeout de 7 s trata desconexão sem travar a partida dos outros.
 - `MainActivity.java` — telas (menu, scan, lobby, treino, arena), renderização Canvas,
   HUD, joystick/botões touch, partículas, tremida de tela.
-- `Audio.java` — música em loop (MediaPlayer) + SFX (SoundPool), botão de mudo.
+- `Audio.java` — trilha em rotação (MediaPlayer) + SFX (SoundPool), botão de mudo.
 - `Score.java` — tabela de pontuação do multiplayer (identidade por UUID de
   instalação, merge maior-vence, anti-duplicação por ID de partida).
 - `Nickname.java` — escolha do nickname (v1.4): flag de primeira escolha,
@@ -269,6 +296,7 @@ de Canvas usadas pelas telas compartilhadas. O lançador nativo fica em `desktop
 
 ## Histórico de versões
 
+- **v3.4** (versionCode 25, 27/12/2026) — Três músicas originais modernas em rotação sem repetição, novos sons e efeitos visuais de poderes, partículas limitadas e botão SAIR DO JOGO no menu (Android e Windows).
 - **v3.3** (versionCode 24, 27/12/2026) — Atualizador Android via GitHub Releases: consulta no menu, download confirmado, SHA-256, pacote, versão e certificado oficial verificados; instalação confirmada pelo sistema.
 - **v3.2** (versionCode 23, 27/12/2026) — Controles compactos em telas grandes/alta resolução, power-ups ativados por padrão e COMBO opcional (desligado por padrão) no treino e multiplayer; quando habilitado, recarga independente de 26 s para todos os participantes.
 - **v3.1** (versionCode 22, 27/12/2026) — Materiais procedurais com normal e roughness, iluminação golden hour, sombras suaves, AO/SSS aproximados, reflexos planares/ambiente, neblina de altura, bloom, motion blur localizado, ACES e resolução adaptativa.

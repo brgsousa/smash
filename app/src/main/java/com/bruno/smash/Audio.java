@@ -7,28 +7,31 @@ import android.media.SoundPool;
 import java.util.ArrayList;
 import java.util.Collections;
 
-/** Música em loop + efeitos sonoros do S.M.A.S.H. */
+/** Trilha em rotação aleatória + efeitos sonoros do S.M.A.S.H. */
 public class Audio {
     private final Context ctx;
     private SoundPool pool;
     private MediaPlayer music;
+    private final AudioAttributes musicAttrs = new AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_GAME)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build();
     private final ArrayList<Integer> tracks=new ArrayList<>(), queue=new ArrayList<>();
     private int lastTrack;
     private boolean musicActive=false;
     private float musicVolume=.42f;
     public boolean muted = false;
-    private final int[] sfx = new int[16]; // indexado pelo codigo de evento do Game
+    private final int[] sfx = new int[Game.EV_COMBO+1]; // indexado pelo codigo de evento do Game
     private int clickId;
 
     public Audio(Context ctx) {
         this.ctx = ctx;
-        // A trilha legada permanece no repertório. Faixas adicionais são opcionais,
-        // para que builds sem novos arquivos de áudio continuem funcionando.
-        tracks.add(R.raw.musica);
+        // As três faixas novas formam o repertório normal. A trilha legada
+        // só serve como reserva em builds sem recursos de música moderna.
         for(int i=1;i<=3;i++){
             int id=ctx.getResources().getIdentifier("musica_"+i,"raw",ctx.getPackageName());
             if(id!=0)tracks.add(id);
         }
+        if(tracks.isEmpty())tracks.add(R.raw.musica);
         AudioAttributes attrs = new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_GAME)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -49,12 +52,20 @@ public class Audio {
         sfx[Game.EV_GO] = pool.load(ctx, R.raw.sfx_vai, 1);
         sfx[Game.EV_VICTORY] = pool.load(ctx, R.raw.sfx_vitoria, 1);
         sfx[Game.EV_MINE_BOOM] = pool.load(ctx, R.raw.sfx_explosao, 1);
+        sfx[Game.EV_PICKUP_HEALTH] = pool.load(ctx, R.raw.sfx_pickup_health, 1);
+        sfx[Game.EV_PICKUP_SHIELD] = pool.load(ctx, R.raw.sfx_pickup_shield, 1);
+        sfx[Game.EV_VORTEX] = pool.load(ctx, R.raw.sfx_vortex, 1);
+        sfx[Game.EV_FORTRESS] = pool.load(ctx, R.raw.sfx_fortress, 1);
+        sfx[Game.EV_BLINK] = pool.load(ctx, R.raw.sfx_blink, 1);
+        sfx[Game.EV_DRAIN] = pool.load(ctx, R.raw.sfx_drain, 1);
+        sfx[Game.EV_COMBO] = pool.load(ctx, R.raw.sfx_combo, 1);
     }
 
     public void playEvent(int code) {
         if (muted || pool == null || code <= 0 || code >= sfx.length || sfx[code] == 0) return;
         float vol = (code == Game.EV_EXPLOSION || code == Game.EV_MINE_BOOM) ? 1f : 0.8f;
         if (code == Game.EV_HIT) vol = 0.55f;
+        if (code == Game.EV_BLINK || code == Game.EV_DRAIN) vol = 0.58f;
         try { pool.play(sfx[code], vol, vol, 1, 0, 0.96f + (float) Math.random() * 0.08f); }
         catch (Exception ignored) {}
     }
@@ -74,20 +85,34 @@ public class Audio {
     }
     private synchronized void playNextTrack() {
         if(!musicActive||muted)return;
-        try{
-            if(music!=null){music.release();music=null;}
-            lastTrack=nextTrack();
-            music=MediaPlayer.create(ctx,lastTrack);
-            if(music==null)return;
-            music.setLooping(tracks.size()==1);
-            music.setVolume(musicVolume,musicVolume);
-            music.setOnCompletionListener(player->{
+        if(music!=null){try{music.release();}catch(Exception ignored){}music=null;}
+        // Um recurso ilegível não interrompe o jogo nem impede as outras faixas.
+        for(int i=0;i<tracks.size();i++) {
+            if(openTrack(nextTrack()))return;
+        }
+        if(!tracks.contains(R.raw.musica)) openTrack(R.raw.musica);
+    }
+    private boolean openTrack(int id) {
+        MediaPlayer candidate=null;
+        try {
+            candidate=MediaPlayer.create(ctx,id,musicAttrs,0);
+            if(candidate==null)return false;
+            candidate.setLooping(tracks.size()==1 || id==R.raw.musica);
+            candidate.setVolume(musicVolume,musicVolume);
+            candidate.setOnCompletionListener(player->{
                 synchronized(Audio.this){
                     if(player==music&&musicActive&&!muted)playNextTrack();
                 }
             });
+            music=candidate;
             music.start();
-        }catch(Exception ignored){}
+            lastTrack=id;
+            return true;
+        } catch(Exception ignored) {
+            try{if(candidate!=null)candidate.release();}catch(Exception ignoredAgain){}
+            music=null;
+            return false;
+        }
     }
     public synchronized void startMusic() {
         if(muted)return;

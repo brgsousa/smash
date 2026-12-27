@@ -22,7 +22,8 @@ xcrun --sdk iphoneos clang -isysroot "$sdk" -arch arm64 -miphoneos-version-min=1
     -ljre_emul -liconv -lz -lc++ -framework Security -framework Foundation \
     -framework UIKit -framework CoreGraphics -framework QuartzCore -framework AVFoundation \
     -o "$app/SMASH"
-cp app/src/main/res/drawable-nodpi/*.png app/src/main/res/raw/*.wav "$app/"
+cp app/src/main/res/drawable-nodpi/*.png "$app/"
+bash tools/preparar_trilhas.sh "$app"
 version=$(sed -n 's/.*String VERSION = "\([^"]*\)".*/\1/p' "$core/Game.java")
 code=$(sed -n 's/.*int VERSION_CODE = \([0-9]*\);/\1/p' "$core/Game.java")
 python3 ios/metadata.py "$app" "$version" "$code"
