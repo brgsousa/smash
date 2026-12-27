@@ -6,8 +6,8 @@ import java.util.Random;
 
 /** Simulação autoritativa do S.M.A.S.H. (roda no host; no treino, no próprio aparelho). */
 public class Game {
-    public static final String VERSION = "3.4";
-    public static final int VERSION_CODE = 25;
+    public static final String VERSION = "3.5";
+    public static final int VERSION_CODE = 26;
     public static final float ARENA_W = 1600f, ARENA_H = 1000f, WALL = 52f;
     public static final int MAX_PLAYERS = 4;
 
@@ -585,6 +585,96 @@ public class Game {
             powerups.remove(i);
         }
         if (powerups.isEmpty()) powerupWait = randomPowerupWait();
+    }
+
+    /** Compensação exclusivamente visual para o convidado da LAN.
+     * O host continua decidindo posições reais, colisões, HP e poderes.
+     * Projeta velocidades recebidas por até 120 ms, sem executar a simulação
+     * do jogo no cliente. O joystick local antecipa a própria figura, limitada
+     * no espaço, e a próxima amostra autoritativa corrige qualquer diferença. */
+    public void updateClientVisualPose(float dt,int stateAgeMs,int latencyMs,
+                                       int localSlot,float localX,float localY) {
+        if(!(dt>0) || !Float.isFinite(dt))return;
+        dt=Math.min(.05f,dt);
+        // RTT/2 é uma aproximação (a LAN pode ser assimétrica), nunca usado
+        // para regras. Mesmo com perda, não fazemos previsão sem limite.
+        float age=stateAgeMs<0?0:Math.min(120,stateAgeMs)*.001f;
+        float half=latencyMs<0?.012f:Math.min(70,Math.max(0,latencyMs)*.5f)*.001f;
+        if(!Float.isFinite(localX))localX=0;
+        if(!Float.isFinite(localY))localY=0;
+        float inputMag=(float)Math.hypot(localX,localY);
+        if(inputMag>1){localX/=inputMag;localY/=inputMag;inputMag=1;}
+        for(Robot r:robots){
+            if(r==null)continue;
+            if(r.hitFlash>0)r.hitFlash=Math.max(0,r.hitFlash-dt);
+            if(phase!=PH_FIGHT||!r.alive||stateAgeMs<0){
+                r.rx=r.x;r.ry=r.y;r.rangle=r.angle;
+                continue;
+            }
+            boolean own=r.slot==localSlot;
+            boolean canSteer=own&&r.stunTime<=0&&(r.hammerAge<0||r.hammerAge>=HAMMER_IMPACT);
+            float horizon=Math.min(.12f,age+half+(own?.028f:.018f));
+            float px=r.x,py=r.y,vx=r.vx,vy=r.vy,targetAngle=r.angle;
+            if(canSteer){
+                // Mesma aproximação de aceleração/atrito do host, só para o
+                // horizonte curto. Nunca aplica forças, dano ou poderes reais.
+                float remaining=horizon, cruise=TYPE_SPEED[r.type];
+                while(remaining>0.0001f){
+                    float step=Math.min(1f/60f,remaining);remaining-=step;
+                    if(inputMag>.12f){
+                        vx+=localX*1500f*step;vy+=localY*1500f*step;
+                    }
+                    float damp=(float)Math.exp(-2.1f*step);
+                    vx*=damp;vy*=damp;
+                    float speed=(float)Math.hypot(vx,vy);
+                    if(speed>cruise){
+                        float targetSpeed=cruise+(speed-cruise)*(float)Math.exp(-1.6f*step);
+                        targetSpeed=Math.min(cruise*1.55f,targetSpeed);
+                        vx*=targetSpeed/speed;vy*=targetSpeed/speed;
+                    }
+                    px+=vx*step;py+=vy*step;
+                }
+                if(inputMag>.12f)targetAngle=(float)Math.atan2(localY,localX);
+            } else {
+                // Os demais robôs seguem a trajetória recebida; sem inventar
+                // controles ou IA. Atordoamento/martelada também só extrapolam.
+                px+=vx*horizon;py+=vy*horizon;
+            }
+            // Interrompe a previsão perto de obstruções, evitando desenhar um
+            // robô atravessando outro ou as paredes enquanto aguarda correção.
+            float maxOffset=65f, dx=px-r.x, dy=py-r.y;
+            float displacement=(float)Math.hypot(dx,dy);
+            if(displacement>maxOffset){px=r.x+dx*maxOffset/displacement;py=r.y+dy*maxOffset/displacement;}
+            float rad=r.radius();
+            px=Math.max(WALL+rad,Math.min(ARENA_W-WALL-rad,px));
+            py=Math.max(WALL+rad,Math.min(ARENA_H-WALL-rad,py));
+            for(Robot other:robots){
+                if(other==null||!other.alive||other==r)continue;
+                float min=rad+other.radius();
+                float now=(float)Math.hypot(r.x-other.x,r.y-other.y);
+                float next=(float)Math.hypot(px-other.x,py-other.y);
+                if(next<min && next<now){px=r.x;py=r.y;break;}
+            }
+            for(Obstacle o:obstacles){
+                if(o.type==Obstacle.FIRE)continue;
+                // Usa a mesma cápsula/roda de colisão do host para não
+                // prever para dentro de um obstáculo a partir de fora.
+                float now=(float)Math.hypot(o.offset(r.x-o.x,Obstacle.HORIZONTAL),
+                    o.offset(r.y-o.y,Obstacle.VERTICAL));
+                float next=(float)Math.hypot(o.offset(px-o.x,Obstacle.HORIZONTAL),
+                    o.offset(py-o.y,Obstacle.VERTICAL));
+                if(next<o.radius()+rad && next<now){
+                    px=r.x;py=r.y;break;
+                }
+            }
+            float error=(float)Math.hypot(r.rx-r.x,r.ry-r.y);
+            if(error>160f){r.rx=r.x;r.ry=r.y;r.rangle=r.angle;}
+            float blend=1f-(float)Math.exp(-(own?36f:25f)*dt);
+            r.rx+=(px-r.rx)*blend;r.ry+=(py-r.ry)*blend;
+            r.rx=Math.max(WALL+rad,Math.min(ARENA_W-WALL-rad,r.rx));
+            r.ry=Math.max(WALL+rad,Math.min(ARENA_H-WALL-rad,r.ry));
+            r.rangle=turnToward(r.rangle,targetAngle,(canSteer&&inputMag>.12f?10f:22f)*dt);
+        }
     }
 
     private void updateRobots(float dt, boolean control) {
