@@ -12,8 +12,9 @@ rm -rf "$out/classes"
 javac --release 17 -encoding UTF-8 -d "$out/classes" desktop/*.java desktop/graphics/*.java \
     "$src"/{Game,Net,Nickname,Score,MainActivity,ArenaScene,ArenaModels}.java
 mkdir -p "$pkg"
+bash tools/preparar_trilhas.sh "$out/audio/raw"
 jar --create --file "$pkg/smash.jar" --main-class com.bruno.smash.Platform \
-    -C "$out/classes" . -C "$res" drawable-nodpi -C "$res" raw
+    -C "$out/classes" . -C "$res" drawable-nodpi -C "$out/audio" raw
 if [[ "${1:-}" == --jar ]]; then exit 0; fi
 
 # Zulu OpenJDK x64 com os arquivos de licença originais.

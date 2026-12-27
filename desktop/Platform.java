@@ -83,6 +83,8 @@ abstract class Platform {
     void setContentView(Surface view) { surface = view; }
     float controlDensity() { return 1f; }
     boolean supportsUpdates(){return false;}
+    boolean supportsExit(){return true;}
+    void exitApplication(){exit();}
     void checkUpdates(){}
     void updateMenuEntered(){}
     boolean drawArena3D(ArenaScene scene) { return false; }

@@ -705,9 +705,24 @@ public class MainActivity extends Platform implements Net.Listener {
         private long ipUpdatedAt;
         private final Random rnd = new Random();
 
+        // Only eye candy: no collision, state replication, or damage changes.
+        // Hard bounds and a recycler protect the frame loop even in four-way combos.
+        private static final int FX_PARTICLE_LIMIT=320, FX_PULSE_LIMIT=28;
+        private static final int SPARK=0, SMOKE=1, EMBER=2, DEBRIS=3;
+        private static final int GLOW_AMBER=0,GLOW_CYAN=1,GLOW_VIOLET=2,GLOW_GREEN=3,GLOW_PINK=4;
+        private static final int TEX_SMOKE=5,TEX_FIRE=6;
         private class Particle {
-            float x, y, vx, vy, life, maxLife, size; int color; boolean smoke;
+            float x,y,vx,vy,life,maxLife,size,spin,rotation;
+            int color,kind;
         }
+        private final List<Particle> recycledParticles=new ArrayList<>(FX_PARTICLE_LIMIT);
+        private final Bitmap[] effectTextures=new Bitmap[7];
+        private final RectF effectRect=new RectF();
+        private final float[] boltXs=new float[16], boltYs=new float[16];
+        private final float[] boostFx=new float[Game.MAX_PLAYERS];
+        private int effectsRound=-1;
+        private boolean lowFxDetail=false;
+        private float slowFxTime=0,fastFxTime=0;
         private class FloatText {
             float x, y, life; String txt; int color;
         }
@@ -743,6 +758,9 @@ public class MainActivity extends Platform implements Net.Listener {
                 hammerBases[i] = image("hammer_base_" + i);
             arenaBmp = image("arena_floor");
             menuBmp = image("menu_bg");
+            String[] fxAssets={"fx_glow_amber","fx_glow_cyan","fx_glow_violet",
+                "fx_glow_green","fx_glow_pink","fx_smoke","fx_fire"};
+            for(int i=0;i<fxAssets.length;i++) effectTextures[i]=image(fxAssets[i]);
             textPaint.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
             uiBody.setTypeface(Typeface.create(Typeface.SANS_SERIF, 0));
         }
@@ -755,61 +773,114 @@ public class MainActivity extends Platform implements Net.Listener {
             if (game.events.isEmpty()) return;
             List<Game.Event> evs = new ArrayList<>(game.events);
             game.events.clear();
+            resetEffectsIfNeeded();
             Game.Event previousArc = null, previousDrain = null;
+            Game.Event[] blinkStart = new Game.Event[Game.MAX_PLAYERS];
             for (Game.Event e : evs) {
-                int sound=e.code==Game.EV_VORTEX?Game.EV_WAVE:e.code==Game.EV_FORTRESS?Game.EV_EMP:
-                    e.code==Game.EV_BLINK?Game.EV_TURBO:e.code==Game.EV_DRAIN?Game.EV_TESLA:e.code;
-                if((e.code!=Game.EV_BLINK&&e.code!=Game.EV_DRAIN)||e.amount==0)audio.playEvent(sound);
+                // BLINK e DRENO enviam também o destino/alvo; toque a nova
+                // assinatura sonora apenas na origem, não duplique a reprodução.
+                if((e.code!=Game.EV_BLINK&&e.code!=Game.EV_DRAIN)||e.amount==0)audio.playEvent(e.code);
                 switch (e.code) {
                     case Game.EV_EXPLOSION:
-                        spawnExplosion(e.x, e.y, 90);
-                        spawnWreck(e.slot, e.x, e.y);
-                        shake = Math.min(22f, shake + 16f);
+                        addPulse(e,null,190f);
+                        spawnExplosion(e.x,e.y,76);
+                        spawnWreck(e.slot,e.x,e.y);
+                        shake=Math.min(22f,shake+16f);
                         break;
-                    case Game.EV_MINE_BOOM: spawnExplosion(e.x, e.y, 34); shake = Math.min(16f, shake + 7f); break;
-                    case Game.EV_HIT: spawnSparks(e.x, e.y, 10, 0xFFFFC040); break;
+                    case Game.EV_MINE_BOOM:
+                        addPulse(e,null,128f);
+                        spawnExplosion(e.x,e.y,42);
+                        shake=Math.min(16f,shake+7f);
+                        break;
+                    case Game.EV_HIT:
+                        addPulse(e,null,42f);
+                        spawnSparks(e.x,e.y,12,0xFFFFC875);
+                        break;
+                    case Game.EV_SAW: {
+                        float a=effectHeading(e.slot);
+                        float x=e.x+76f*(float)Math.cos(a),y=e.y+76f*(float)Math.sin(a);
+                        spawnSparks(x,y,16,0xFFFFE0A0);
+                        break;
+                    }
+                    case Game.EV_TURBO: {
+                        float a=effectHeading(e.slot);
+                        if(e.slot>=0&&e.slot<boostFx.length)boostFx[e.slot]=.58f;
+                        float x=e.x-43f*(float)Math.cos(a),y=e.y-43f*(float)Math.sin(a);
+                        spawnDirectional(x,y,a+(float)Math.PI,.60f,18,0xFF80E6FF);
+                        spawnRing(x,y,0xFF64D4FF,16);
+                        break;
+                    }
+                    case Game.EV_MISSILE: {
+                        float a=effectHeading(e.slot);
+                        float x=e.x+44f*(float)Math.cos(a),y=e.y+44f*(float)Math.sin(a);
+                        addPulse(new Game.Event(e.code,x,y,0,e.slot),null,75);
+                        spawnDirectional(x,y,a,.55f,13,0xFFFFC064);
+                        break;
+                    }
+                    case Game.EV_MINE:
+                        addPulse(e,null,48f);
+                        spawnSparks(e.x,e.y,9,0xFFFFBF63);
+                        break;
                     case Game.EV_HAMMER:
-                        if (e.slot >= 0 && e.slot < Game.MAX_PLAYERS) {
-                            hammerHits[e.slot] = e;
-                            hammerAge[e.slot] = 0;
-                            spawnSparks(e.x, e.y, 22, 0xFFFFD077);
-                            shake = Math.min(22f, shake + 10f);
+                        if(e.slot>=0&&e.slot<Game.MAX_PLAYERS){
+                            hammerHits[e.slot]=e;
+                            hammerAge[e.slot]=0;
+                            spawnExplosion(e.x,e.y,22);
+                            spawnSparks(e.x,e.y,20,0xFFFFE2A1);
+                            shake=Math.min(22f,shake+10f);
                         }
                         break;
-                    case Game.EV_WAVE: spawnRing(e.x, e.y, 0xFFFFAA33); break;
-                    case Game.EV_EMP: pulses.add(new Pulse(e, null, Game.EMP_RADIUS)); break;
+                    case Game.EV_WAVE:
+                        addPulse(e,null,300f);
+                        spawnRing(e.x,e.y,0xFFFFAA50,30);
+                        break;
+                    case Game.EV_EMP:
+                        addPulse(e,null,Game.EMP_RADIUS);
+                        spawnRing(e.x,e.y,0xFFBE90FF,28);
+                        break;
                     case Game.EV_TESLA:
-                        // amount indica a origem (0) ou a ordem do alvo (1 a 3).
-                        pulses.add(new Pulse(e, e.amount == 0 ? null : previousArc,
-                            e.amount == 0 ? Game.ARC_RADIUS : e.amount < 3 ? Game.CHAIN_RADIUS : 0));
-                        previousArc = e;
-                        spawnSparks(e.x, e.y, 8, 0xFF99E6FF);
+                        // amount = origem (0) ou elo da corrente de raios (1..3).
+                        addPulse(e,e.amount==0?null:previousArc,
+                            e.amount==0?Game.ARC_RADIUS:e.amount<3?Game.CHAIN_RADIUS:0);
+                        previousArc=e;
+                        spawnSparks(e.x,e.y,e.amount==0?18:12,0xFF80E9FF);
                         break;
                     case Game.EV_COMBO:
-                        spawnRing(e.x,e.y,0xFFEA79FF);
-                        spawnSparks(e.x,e.y,40,0xFFFFA1F2);
+                        addPulse(e,null,150f);
+                        spawnRing(e.x,e.y,0xFFEA79FF,30);
+                        spawnSparks(e.x,e.y,32,0xFFFFA1F2);
                         FloatText combo=new FloatText();
                         combo.x=e.x;combo.y=e.y-90;combo.txt="COMBO!";combo.color=0xFFF5B5FF;combo.life=1.1f;
                         if(floatTexts.size()<40)floatTexts.add(combo);
                         break;
                     case Game.EV_VORTEX:
-                        pulses.add(new Pulse(e,null,Game.VORTEX_RADIUS));
+                        addPulse(e,null,Game.VORTEX_RADIUS);
                         spawnVortex(e.x,e.y);break;
                     case Game.EV_FORTRESS:
-                        spawnRing(e.x,e.y,0xFFFFD678);
-                        spawnSparks(e.x,e.y,34,0xFFFFD678);break;
+                        addPulse(e,null,104f);
+                        spawnRing(e.x,e.y,0xFFFFD678,24);
+                        spawnSparks(e.x,e.y,14,0xFFFFD678);break;
                     case Game.EV_BLINK:
-                        spawnRing(e.x,e.y,0xFFB79AFF);
-                        spawnSparks(e.x,e.y,32,0xFFCBB3FF);break;
+                        Game.Event origin=e.slot>=0&&e.slot<blinkStart.length?blinkStart[e.slot]:null;
+                        if(e.amount==0&&e.slot>=0&&e.slot<blinkStart.length)blinkStart[e.slot]=e;
+                        addPulse(e,e.amount!=0?origin:null,88f);
+                        spawnRing(e.x,e.y,0xFFB79AFF,22);
+                        spawnSparks(e.x,e.y,15,0xFFCBB3FF);break;
                     case Game.EV_DRAIN:
-                        if(e.amount==0){previousDrain=e;pulses.add(new Pulse(e,null,Game.DRAIN_RADIUS));}
-                        else if(previousDrain!=null)pulses.add(new Pulse(previousDrain,e,0));
-                        spawnSparks(e.x,e.y,20,0xFF4DFFA8);break;
+                        if(e.amount==0){
+                            previousDrain=e;
+                            addPulse(e,null,Game.DRAIN_RADIUS);
+                        }else if(previousDrain!=null){
+                            // A energia volta do alvo para o emissor.
+                            addPulse(previousDrain,e,0);
+                        }
+                        spawnSparks(e.x,e.y,14,0xFF4DFFA8);break;
                     case Game.EV_PICKUP_HEALTH:
                     case Game.EV_PICKUP_SHIELD: {
                         boolean heal=e.code==Game.EV_PICKUP_HEALTH;
                         int color=heal?0xFFFF718B:0xFF63D5FF;
                         spawnSparks(e.x,e.y,18,color);
+                        addPulse(e,null,78f);
                         FloatText ft=new FloatText();
                         ft.x=e.x; ft.y=e.y-65; ft.life=1.1f;
                         ft.txt=heal?"+"+Math.round(e.amount)+" HP":"ESCUDO";
@@ -848,13 +919,39 @@ public class MainActivity extends Platform implements Net.Listener {
             wrecks.add(wk);
         }
 
+        private float effectHeading(int slot) {
+            Game.Robot r=slot>=0&&slot<game.robots.length?game.robots[slot]:null;
+            return r!=null?r.rangle:0;
+        }
+
+        private void resetEffectsIfNeeded() {
+            int next=screen==Screen.GAME?game.round:-1;
+            if(next==effectsRound)return;
+            effectsRound=next;
+            recycledParticles.addAll(particles);
+            particles.clear();
+            pulses.clear();
+            floatTexts.clear();
+            for(int i=0;i<boostFx.length;i++)boostFx[i]=0;
+        }
+
         void updateVisuals(float dt) {
             timeSec += dt;
-            if (screen != Screen.GAME || game.round != wreckRound) pulses.clear();
-            for (Iterator<Pulse> it = pulses.iterator(); it.hasNext();) {
-                Pulse pulse = it.next();
-                pulse.age += dt;
-                if (pulse.age >= 0.65f) it.remove();
+            resetEffectsIfNeeded();
+            for(int i=pulses.size()-1;i>=0;i--){
+                Pulse pulse=pulses.get(i);
+                pulse.age+=dt;
+                if(pulse.age>=pulse.duration)pulses.remove(i);
+            }
+            for(int i=0;i<boostFx.length;i++)boostFx[i]=Math.max(0,boostFx[i]-dt);
+            // Hysteresis avoids oscillation between quality modes. Keep the
+            // important rings and beams, reduce density if rendering slows.
+            if(screen==Screen.GAME&&fpsDisplay>0){
+                if(fpsDisplay<40){slowFxTime+=dt;fastFxTime=0;}
+                else if(fpsDisplay>=50){fastFxTime+=dt;slowFxTime=0;}
+                else {slowFxTime=0;fastFxTime=0;}
+                if(slowFxTime>1.25f)lowFxDetail=true;
+                if(fastFxTime>2f)lowFxDetail=false;
             }
             if (shake > 0) shake = Math.max(0, shake - dt * 42f);
             for (int i = 0; i < hammerHits.length; i++) {
@@ -900,27 +997,44 @@ public class MainActivity extends Platform implements Net.Listener {
                     if (r.hitFlash > 0) r.hitFlash -= dt;
                 }
             }
-            // fumaca/fogo conforme dano + rastro de missil
-            if (screen == Screen.GAME && game.phase == Game.PH_FIGHT) {
-                for (Game.Robot r : game.robots) {
-                    if (r == null || !r.alive) continue;
-                    float frac = r.hp / Math.max(1f, r.maxHp);
-                    if (frac < 0.45f && rnd.nextFloat() < dt * 22f) spawnSmoke(r.rx, r.ry, frac < 0.22f);
-                    if (r.sawTime > 0 && rnd.nextFloat() < dt * 30f)
-                        spawnSparks(r.rx + (float) Math.cos(r.rangle) * 80f,
-                            r.ry + (float) Math.sin(r.rangle) * 80f, 2, 0xFFFFDD66);
+            // Emissores contínuos, limitados por tempo e massa global de partículas.
+            if(screen==Screen.GAME&&game.phase==Game.PH_FIGHT){
+                for(Game.Robot r:game.robots){
+                    if(r==null||!r.alive)continue;
+                    float frac=r.hp/Math.max(1,r.maxHp);
+                    if(frac<.45f&&rnd.nextFloat()<dt*14f)spawnSmoke(r.rx,r.ry,frac<.22f);
+                    float cs=(float)Math.cos(r.rangle),sn=(float)Math.sin(r.rangle);
+                    if(r.sawTime>0&&rnd.nextFloat()<dt*23f)
+                        spawnSparks(r.rx+cs*80f,r.ry+sn*80f,2,0xFFFFD884);
+                    if(boostFx[r.slot]>0&&rnd.nextFloat()<dt*48f) {
+                        float x=r.rx-cs*44,y=r.ry-sn*44;
+                        spawnDirectional(x,y,r.rangle+(float)Math.PI,.36f,2,0xFF85EAFF);
+                        if(rnd.nextBoolean())spawnSmoke(x,y,false);
+                    }
                 }
-                for (Game.Projectile p : game.projectiles)
-                    if (rnd.nextFloat() < dt * 40f) spawnSmoke(p.x, p.y, true);
+                for(Game.Projectile p:game.projectiles){
+                    if(rnd.nextFloat()<dt*30f){
+                        float x=p.x-(float)Math.cos(p.angle)*22f,y=p.y-(float)Math.sin(p.angle)*22f;
+                        spawnSmoke(x,y,true);
+                        spawnDirectional(x,y,p.angle+(float)Math.PI,.28f,1,0xFFFFBE57);
+                    }
+                }
             }
-            Iterator<Particle> it = particles.iterator();
-            while (it.hasNext()) {
-                Particle p = it.next();
-                p.life -= dt;
-                if (p.life <= 0) { it.remove(); continue; }
-                p.x += p.vx * dt; p.y += p.vy * dt;
-                p.vx *= (1 - dt * 2.2f); p.vy *= (1 - dt * 2.2f);
-                if (p.smoke) p.y -= 46f * dt;
+            for(int i=particles.size()-1;i>=0;i--){
+                Particle p=particles.get(i);
+                p.life-=dt;
+                if(p.life<=0){
+                    int last=particles.size()-1;
+                    if(i!=last)particles.set(i,particles.get(last));
+                    particles.remove(last);
+                    recycledParticles.add(p);
+                    continue;
+                }
+                p.x+=p.vx*dt;p.y+=p.vy*dt;
+                float drag=Math.max(0,1f-dt*(p.kind==SMOKE?1.35f:2.3f));
+                p.vx*=drag;p.vy*=drag;
+                if(p.kind==SMOKE)p.y-=30f*dt;
+                p.rotation+=p.spin*dt;
             }
             Iterator<FloatText> ft = floatTexts.iterator();
             while (ft.hasNext()) {
@@ -930,63 +1044,64 @@ public class MainActivity extends Platform implements Net.Listener {
             }
         }
 
-        private void spawnSparks(float x, float y, int n, int color) {
-            for (int i = 0; i < n && particles.size() < 700; i++) {
-                Particle p = new Particle();
-                double a = rnd.nextDouble() * Math.PI * 2;
-                float sp = 140 + rnd.nextFloat() * 420;
-                p.x = x; p.y = y; p.vx = (float) Math.cos(a) * sp; p.vy = (float) Math.sin(a) * sp;
-                p.maxLife = p.life = 0.25f + rnd.nextFloat() * 0.4f;
-                p.size = 2.5f + rnd.nextFloat() * 4f; p.color = color;
-                particles.add(p);
-            }
-        }
-
-        private void spawnExplosion(float x, float y, int n) {
-            for (int i = 0; i < n && particles.size() < 800; i++) {
-                Particle p = new Particle();
-                double a = rnd.nextDouble() * Math.PI * 2;
-                float sp = 60 + rnd.nextFloat() * 560;
-                p.x = x; p.y = y; p.vx = (float) Math.cos(a) * sp; p.vy = (float) Math.sin(a) * sp;
-                p.maxLife = p.life = 0.4f + rnd.nextFloat() * 0.9f;
-                p.size = 4f + rnd.nextFloat() * 13f;
-                p.color = rnd.nextBoolean() ? 0xFFFF7722 : (rnd.nextBoolean() ? 0xFFFFCC33 : 0xFF555555);
-                p.smoke = p.color == 0xFF555555;
-                particles.add(p);
-            }
-        }
-
-        private void spawnVortex(float x,float y) {
-            for(int i=0;i<52 && particles.size()<700;i++){
-                double a=i*Math.PI*2/52;
-                Particle p=new Particle();p.x=x+(float)Math.cos(a)*Game.VORTEX_RADIUS;
-                p.y=y+(float)Math.sin(a)*Game.VORTEX_RADIUS;
-                p.vx=-(float)Math.cos(a)*620;p.vy=-(float)Math.sin(a)*620;
-                p.maxLife=p.life=.50f;p.size=8;p.color=0xFFFF7B45;particles.add(p);
-            }
-        }
-        private void spawnRing(float x, float y, int color) {
-            for (int i = 0; i < 42 && particles.size() < 700; i++) {
-                Particle p = new Particle();
-                double a = i * Math.PI * 2 / 42;
-                p.x = x; p.y = y;
-                p.vx = (float) Math.cos(a) * 520f; p.vy = (float) Math.sin(a) * 520f;
-                p.maxLife = p.life = 0.45f; p.size = 6f; p.color = color;
-                particles.add(p);
-            }
-        }
-
-        private void spawnSmoke(float x, float y, boolean fire) {
-            if (particles.size() >= 700) return;
-            Particle p = new Particle();
-            p.x = x + (rnd.nextFloat() - 0.5f) * 30f;
-            p.y = y + (rnd.nextFloat() - 0.5f) * 30f;
-            p.vx = (rnd.nextFloat() - 0.5f) * 40f; p.vy = -30f;
-            p.maxLife = p.life = 0.7f + rnd.nextFloat() * 0.7f;
-            p.size = 9f + rnd.nextFloat() * 15f;
-            p.color = fire && rnd.nextBoolean() ? 0xFFFF8822 : 0xFF3A3A3A;
-            p.smoke = true;
+        private int particleBudget(){return lowFxDetail?180:FX_PARTICLE_LIMIT;}
+        private Particle particle(float x,float y,float vx,float vy,float life,float size,int color,int kind){
+            if(particles.size()>=particleBudget())return null;
+            Particle p=recycledParticles.isEmpty()?new Particle():recycledParticles.remove(recycledParticles.size()-1);
+            p.x=x;p.y=y;p.vx=vx;p.vy=vy;p.maxLife=p.life=life;p.size=size;p.color=color;p.kind=kind;
+            p.rotation=rnd.nextFloat()*360f;p.spin=(rnd.nextFloat()-.5f)*500f;
             particles.add(p);
+            return p;
+        }
+
+        private void spawnDirectional(float x,float y,float angle,float spread,int n,int color){
+            for(int i=0;i<n&&particles.size()<particleBudget();i++){
+                float a=angle+(rnd.nextFloat()-.5f)*spread*2f;
+                float speed=170+rnd.nextFloat()*440;
+                particle(x,y,(float)Math.cos(a)*speed,(float)Math.sin(a)*speed,
+                    .18f+rnd.nextFloat()*.34f,2f+rnd.nextFloat()*3.5f,color,SPARK);
+            }
+        }
+        private void spawnSparks(float x,float y,int n,int color){
+            spawnDirectional(x,y,0,(float)Math.PI,n,color);
+        }
+        private void spawnExplosion(float x,float y,int n){
+            for(int i=0;i<n&&particles.size()<particleBudget();i++){
+                double a=rnd.nextDouble()*Math.PI*2;
+                float cs=(float)Math.cos(a),sn=(float)Math.sin(a);
+                int kind=i%7==0?SMOKE:i%5==0?DEBRIS:i%3==0?EMBER:SPARK;
+                float speed=kind==SMOKE?45+rnd.nextFloat()*115:100+rnd.nextFloat()*580;
+                float life=kind==SMOKE?.85f+rnd.nextFloat()*.65f:.28f+rnd.nextFloat()*.57f;
+                float size=kind==SMOKE?38+rnd.nextFloat()*33:kind==EMBER?9+rnd.nextFloat()*13:3+rnd.nextFloat()*5f;
+                int col=kind==DEBRIS?0xFFA49380:kind==EMBER?0xFFFF8D45:0xFFFFC571;
+                particle(x+cs*4,y+sn*4,cs*speed,sn*speed,life,size,col,kind);
+            }
+        }
+        private void spawnVortex(float x,float y){
+            for(int i=0;i<36&&particles.size()<particleBudget();i++){
+                double a=i*Math.PI*2/36;
+                float cs=(float)Math.cos(a),sn=(float)Math.sin(a);
+                float r=Game.VORTEX_RADIUS*(.74f+rnd.nextFloat()*.26f);
+                particle(x+cs*r,y+sn*r,-cs*720-sn*170,-sn*720+cs*170,
+                    .42f+rnd.nextFloat()*.16f,3+rnd.nextFloat()*3,0xFFFFAC64,SPARK);
+            }
+        }
+        private void spawnRing(float x,float y,int color,int count){
+            for(int i=0;i<count&&particles.size()<particleBudget();i++){
+                double a=(i+rnd.nextFloat()*.5f)*Math.PI*2/count;
+                float speed=270+rnd.nextFloat()*300;
+                particle(x,y,(float)Math.cos(a)*speed,(float)Math.sin(a)*speed,
+                    .32f+rnd.nextFloat()*.23f,3f+rnd.nextFloat()*3f,color,SPARK);
+            }
+        }
+        private void spawnSmoke(float x,float y,boolean fire){
+            if(particles.size()>=particleBudget())return;
+            boolean hot=fire&&rnd.nextFloat()<.34f;
+            particle(x+(rnd.nextFloat()-.5f)*15,y+(rnd.nextFloat()-.5f)*15,
+                (rnd.nextFloat()-.5f)*45f,-14f+rnd.nextFloat()*15,
+                hot?.24f+rnd.nextFloat()*.38f:.64f+rnd.nextFloat()*.70f,
+                hot?12+rnd.nextFloat()*15:23+rnd.nextFloat()*23,hot?0xFFFFA458:0xFF56616B,
+                hot?EMBER:SMOKE);
         }
 
         // ---------- desenho ----------
@@ -1241,11 +1356,17 @@ public class MainActivity extends Platform implements Net.Listener {
             button(c,"procurar","ENTRAR EM PARTIDA NA REDE",mid,h*.615f,bw,bh,0xFF1E6FB8,true);
             button(c,"treino","CENTRO DE TREINAMENTO  /  IA",mid,h*.730f,bw,bh,0xFF2E8B4F,true);
             button(c,"pontuacao","RANKING  /  "+score.winsOf(myId)+" VITÓRIAS",mid,h*.845f,bw,bh,0xFF8A6D1F,true);
-            button(c,"mudo",audio.muted ? "SOM: OFF" : "SOM: ON",w*.115f,h*.951f,w*.20f,bh*.65f,0xFF444B5A,true);
-            if(supportsUpdates()){
-                button(c,"atualizacoes","ATUALIZAÇÕES",w*.362f,h*.951f,w*.26f,bh*.65f,0xFF245D60,true);
-                uiLabel(c,"v"+Game.VERSION+"  /  IP "+displayedIp()+"   •   MESMA WI-FI E VERSÃO",w*.963f,h*.965f,h*.027f,w*.45f,UI_MUTED,Paint.Align.RIGHT,false);
-            }else uiLabel(c,"v"+Game.VERSION+"  /  IP "+displayedIp()+"   •   MESMA WI-FI E VERSÃO",w*.963f,h*.965f,h*.027f,w*.70f,UI_MUTED,Paint.Align.RIGHT,false);
+            if(supportsUpdates() && supportsExit()){
+                // O rodapé tem três ações independentes; não esconde a versão.
+                button(c,"mudo",audio.muted ? "SOM: OFF" : "SOM: ON",w*.090f,h*.951f,w*.15f,bh*.65f,0xFF444B5A,true);
+                button(c,"atualizacoes","ATUALIZAÇÕES",w*.275f,h*.951f,w*.195f,bh*.65f,0xFF245D60,true);
+                button(c,"sairapp","SAIR DO JOGO",w*.465f,h*.951f,w*.165f,bh*.65f,0xFF733D44,true);
+                uiLabel(c,"v"+Game.VERSION+"  /  IP "+displayedIp()+"   •   MESMA WI-FI E VERSÃO",w*.963f,h*.965f,h*.027f,w*.405f,UI_MUTED,Paint.Align.RIGHT,false);
+            }else{
+                button(c,"mudo",audio.muted ? "SOM: OFF" : "SOM: ON",w*.115f,h*.951f,w*.20f,bh*.65f,0xFF444B5A,true);
+                if(supportsExit())button(c,"sairapp","SAIR DO JOGO",w*.353f,h*.951f,w*.235f,bh*.65f,0xFF733D44,true);
+                uiLabel(c,"v"+Game.VERSION+"  /  IP "+displayedIp()+"   •   MESMA WI-FI E VERSÃO",w*.963f,h*.965f,h*.027f,supportsExit()?w*.46f:w*.70f,UI_MUTED,Paint.Align.RIGHT,false);
+            }
         }
 
         private void drawScore(Canvas c, int w, int h) {
@@ -1456,67 +1577,262 @@ public class MainActivity extends Platform implements Net.Listener {
             }
         }
 
+        // Effects use cached sprites plus a few vector passes.  No per-frame
+        // shaders, bitmap generation, framebuffer copies or lighting changes.
         private final Paint fx = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final List<Pulse> pulses = new ArrayList<>();
+        private final List<Pulse> pulses = new ArrayList<>(FX_PULSE_LIMIT);
         private class Pulse {
-            final Game.Event hit, from;
-            final float radius;
+            final Game.Event hit,from;
+            final float radius,duration;
             float age;
-            Pulse(Game.Event hit, Game.Event from, float radius) {
-                this.hit = hit;
-                this.from = from;
-                this.radius = radius;
-                age = -0.055f * hit.amount;
+            Pulse(Game.Event hit,Game.Event from,float radius){
+                this.hit=hit;this.from=from;this.radius=radius;
+                int code=hit.code;
+                duration=code==Game.EV_EXPLOSION?.90f:code==Game.EV_MINE_BOOM?.72f:
+                    code==Game.EV_HIT?.21f:code==Game.EV_MISSILE?.30f:code==Game.EV_MINE?.44f:
+                    code==Game.EV_VORTEX?.82f:code==Game.EV_FORTRESS?.60f:code==Game.EV_BLINK?.52f:
+                    code==Game.EV_DRAIN?.74f:code==Game.EV_COMBO?.76f:.62f;
+                age=code==Game.EV_TESLA?-.04f*hit.amount:0;
+            }
+        }
+        private void addPulse(Game.Event hit,Game.Event from,float radius){
+            if(pulses.size()>=FX_PULSE_LIMIT)pulses.remove(0);
+            pulses.add(new Pulse(hit,from,radius));
+        }
+        private float sat(float x){return Math.max(0,Math.min(1,x));}
+        private float easeOut(float t){float a=1-sat(t);return 1-a*a*a;}
+        private void fxColor(int color,float alpha){
+            fx.setColor((color&0x00ffffff)|((int)(255*sat(alpha))<<24));
+        }
+        private void fxStamp(Canvas c,int texture,float x,float y,float radius,float alpha){
+            if(radius<=.2f||alpha<=.005f)return;
+            fx.setStyle(Paint.Style.FILL);
+            Bitmap image=effectTextures[texture];
+            if(image!=null){
+                fx.setColor(0xffffffff);fx.setAlpha((int)(255*sat(alpha)));
+                effectRect.set(x-radius,y-radius,x+radius,y+radius);
+                c.drawBitmap(image,null,effectRect,fx);
+            }else{
+                int color=texture==GLOW_CYAN?0x58dcff:texture==GLOW_VIOLET?0xc49aff:
+                    texture==GLOW_GREEN?0x64ffbe:texture==GLOW_PINK?0xff80cf:
+                    texture==TEX_SMOKE?0x48515c:0xffa84b;
+                fxColor(color,alpha*.22f);c.drawCircle(x,y,radius,fx);
+                fxColor(color,alpha*.40f);c.drawCircle(x,y,radius*.55f,fx);
+                fxColor(0xffffff,alpha*.60f);c.drawCircle(x,y,radius*.23f,fx);
+            }
+            fx.setAlpha(255);
+        }
+        private void fxCircle(Canvas c,float x,float y,float radius,float width,int color,float alpha){
+            if(radius<=1||alpha<=.005f)return;
+            fx.setStyle(Paint.Style.STROKE);fx.setStrokeWidth(Math.max(1,width));fxColor(color,alpha);
+            c.drawCircle(x,y,radius,fx);
+        }
+        private void fxArc(Canvas c,float x,float y,float radius,float start,float sweep,float width,int color,float alpha){
+            if(radius<=1||alpha<=.005f)return;
+            fx.setStyle(Paint.Style.STROKE);fx.setStrokeWidth(Math.max(1,width));fxColor(color,alpha);
+            c.drawArc(x-radius,y-radius,x+radius,y+radius,start,sweep,false,fx);
+        }
+        private void fxLine(Canvas c,float x,float y,float x2,float y2,float width,int color,float alpha){
+            if(alpha<=.005f)return;
+            fx.setStyle(Paint.Style.STROKE);fx.setStrokeWidth(Math.max(1,width));fxColor(color,alpha);
+            c.drawLine(x,y,x2,y2,fx);
+        }
+        private void energyRing(Canvas c,float x,float y,float radius,int color,float fade,float width){
+            if(!lowFxDetail)fxCircle(c,x,y,radius,width*3f,color,fade*.12f);
+            fxCircle(c,x,y,radius,width*1.25f,color,fade*.48f);
+            fxCircle(c,x,y,radius,width*.42f,0xfff7e9,fade*.86f);
+        }
+        private void segmentedRing(Canvas c,float x,float y,float r,int count,float angle,int color,float fade){
+            for(int i=0;i<count;i++)
+                fxArc(c,x,y,r,angle+i*360f/count,210f/count,3,color,fade);
+        }
+        private void radialSpikes(Canvas c,float x,float y,float r,float length,int n,float angle,int color,float fade){
+            for(int i=0;i<n;i++){
+                double a=angle+i*Math.PI*2/n;
+                float cs=(float)Math.cos(a),sn=(float)Math.sin(a);
+                fxLine(c,x+cs*r,y+sn*r,x+cs*(r+length),y+sn*(r+length),2.4f,color,fade);
             }
         }
 
-        private void drawPulse(Canvas c, Pulse pulse) {
-            if (pulse.age < 0 || pulse.radius == 0) return;
-            float fade = Math.min(1, (0.65f - pulse.age) / 0.32f);
-            float r = pulse.radius;
-            int color = pulse.hit.code == Game.EV_VORTEX ? 0xFFFF8548 : pulse.hit.code==Game.EV_DRAIN?0xFF52FFA9 : pulse.hit.code == Game.EV_EMP ? 0xFFBA8AFF : 0xFF52E9FF;
-            c.save();
-            c.translate(pulse.hit.x, pulse.hit.y);
-            fx.setStyle(Paint.Style.FILL);
-            fx.setColor(color);
-            fx.setAlpha((int)(fade * (pulse.from == null ? 36 : 16)));
-            c.drawCircle(0, 0, r, fx);
-            fx.setStyle(Paint.Style.STROKE);
-            fx.setStrokeWidth(pulse.from == null ? 6 : 3);
-            fx.setAlpha((int)(fade * (pulse.from == null ? 240 : 145)));
-            c.drawCircle(0, 0, r, fx);
-            float progress = Math.min(1, pulse.age / 0.32f);
-            fx.setAlpha((int)(180 * (1 - progress)));
-            fx.setStrokeWidth(12);
-            c.drawCircle(0, 0, r * (pulse.hit.code==Game.EV_VORTEX?1-progress:progress), fx);
-            fx.setColor(0xFFEFFFFF);
-            fx.setAlpha((int)(230 * fade));
-            fx.setStrokeWidth(4);
-            for (int i = 0; i < 8; i++)
-                c.drawArc(-r, -r, r, r, i * 45 + pulse.age * 120, 13, false, fx);
-            c.restore();
+        private void drawPulse(Canvas c,Pulse p){
+            if(p.age<0||p.radius<=0)return;
+            float t=sat(p.age/p.duration),fade=(1-t)*(1-t);
+            float x=p.hit.x,y=p.hit.y,r=p.radius,progress=easeOut(t);
+            int code=p.hit.code;
+            switch(code){
+                case Game.EV_EXPLOSION:
+                case Game.EV_MINE_BOOM: {
+                    float flash=sat(1-t*3.4f);
+                    fxStamp(c,TEX_FIRE,x,y,r*(.23f+.50f*progress),flash);
+                    fxStamp(c,GLOW_AMBER,x,y,r*(.42f+.45f*progress),flash*.9f);
+                    float rr=Math.max(12,r*progress);
+                    energyRing(c,x,y,rr,0xffa455,fade,10);
+                    fxCircle(c,x,y,rr*.88f,16,0xff8044,fade*.24f);
+                    segmentedRing(c,x,y,rr*1.03f,12,15,0xffd890,fade*.72f);
+                    break;
+                }
+                case Game.EV_HIT:
+                case Game.EV_MISSILE:
+                case Game.EV_MINE: {
+                    fxStamp(c,code==Game.EV_MISSILE?TEX_FIRE:GLOW_AMBER,x,y,r*(.65f+.8f*t),fade*.9f);
+                    energyRing(c,x,y,r*progress,0xffbc69,fade,4);
+                    break;
+                }
+                case Game.EV_WAVE: {
+                    float rr=r*progress;
+                    fxStamp(c,GLOW_AMBER,x,y,105,fade*.6f);
+                    energyRing(c,x,y,rr,0xff9b34,fade,11);
+                    energyRing(c,x,y,rr*.77f,0xffd478,fade*.5f,5);
+                    segmentedRing(c,x,y,rr*1.015f,14,t*48,0xffe6aa,fade*.8f);
+                    radialSpikes(c,x,y,rr,22*(1-t),14,t*.9f,0xffd58f,fade*.5f);
+                    break;
+                }
+                case Game.EV_EMP: {
+                    float rr=r*progress;
+                    fxStamp(c,GLOW_VIOLET,x,y,122,fade*.72f);
+                    energyRing(c,x,y,rr,0xb37dff,fade,9);
+                    segmentedRing(c,x,y,rr*.84f,16,-t*110,0xeacaff,fade*.84f);
+                    segmentedRing(c,x,y,rr*.58f,9,t*140,0x925dff,fade*.64f);
+                    radialSpikes(c,x,y,rr,22*(1-t),12,-t*.9f,0xdcb8ff,fade*.45f);
+                    break;
+                }
+                case Game.EV_VORTEX: {
+                    float rr=r*(1-t*.87f);
+                    fxStamp(c,GLOW_AMBER,x,y,118,fade*.75f);
+                    fxCircle(c,x,y,rr,9,0xffa05a,fade*.6f);
+                    // Three curled plasma arms spin inward with the visual pull.
+                    for(int arm=0;arm<3;arm++){
+                        Path path=new Path();
+                        int segments=lowFxDetail?14:21;
+                        for(int j=0;j<=segments;j++){
+                            float q=j/(float)segments;
+                            float rad=22+rr*(1-q)*.94f;
+                            double a=arm*Math.PI*2/3+q*4.5f+p.age*8;
+                            float xx=x+rad*(float)Math.cos(a),yy=y+rad*(float)Math.sin(a);
+                            if(j==0)path.moveTo(xx,yy);else path.lineTo(xx,yy);
+                        }
+                        fx.setStyle(Paint.Style.STROKE);fx.setStrokeWidth(15);fxColor(0xff7432,fade*.20f);c.drawPath(path,fx);
+                        fx.setStrokeWidth(6);fxColor(0xffb36a,fade*.86f);c.drawPath(path,fx);
+                        fx.setStrokeWidth(2.1f);fxColor(0xffedbe,fade*.68f);c.drawPath(path,fx);
+                    }
+                    energyRing(c,x,y,rr*.45f,0xffc07d,fade*.72f,5);
+                    break;
+                }
+                case Game.EV_TESLA:
+                    fxStamp(c,GLOW_CYAN,x,y,p.from==null?115:78,fade*.75f);
+                    for(int i=0;i<6;i++)fxArc(c,x,y,44+t*38,i*60+p.age*190,26,4,0xc6faff,fade*.9f);
+                    if(p.from==null)segmentedRing(c,x,y,r,16,-p.age*40,0x5ce1ff,fade*.34f);
+                    break;
+                case Game.EV_DRAIN:
+                    fxStamp(c,GLOW_GREEN,x,y,110,fade*.76f);
+                    energyRing(c,x,y,82*(1-t)+27,0x56ffb5,fade,6);
+                    segmentedRing(c,x,y,r*(1-t*.65f),12,-p.age*95,0x73ffc7,fade*.45f);
+                    break;
+                case Game.EV_BLINK: {
+                    float rr=p.hit.amount==0?r*(1-progress*.7f):r*progress;
+                    fxStamp(c,GLOW_VIOLET,x,y,r*1.42f,fade*.75f);
+                    energyRing(c,x,y,rr,0xc19aff,fade,7);
+                    segmentedRing(c,x,y,rr*.81f,8,p.age*230,0xf0dfff,fade*.86f);
+                    radialSpikes(c,x,y,rr,24*(1-t),10,p.age*4,0xd7bbff,fade*.76f);
+                    break;
+                }
+                case Game.EV_FORTRESS:
+                    fxStamp(c,GLOW_AMBER,x,y,134,fade*.66f);
+                    energyRing(c,x,y,r*progress,0xffd176,fade,7);
+                    segmentedRing(c,x,y,r*(.75f+.25f*t),6,30,0xfff0ba,fade*.9f);
+                    break;
+                case Game.EV_COMBO:
+                    fxStamp(c,GLOW_PINK,x,y,145,fade*.75f);
+                    energyRing(c,x,y,r*progress,0xff78cb,fade,11);
+                    segmentedRing(c,x,y,r*progress*.78f,10,t*180,0xffd4ec,fade);
+                    radialSpikes(c,x,y,r*progress,35*(1-t),10,t*1.7f,0xffb6e7,fade*.8f);
+                    break;
+                case Game.EV_PICKUP_HEALTH:
+                case Game.EV_PICKUP_SHIELD: {
+                    boolean heal=code==Game.EV_PICKUP_HEALTH;
+                    int color=heal?0xff8aa8:0x57dfff;
+                    fxStamp(c,heal?GLOW_PINK:GLOW_CYAN,x,y,112,fade*.62f);
+                    energyRing(c,x,y,r*progress,color,fade,5);
+                    segmentedRing(c,x,y,r*(.5f+.5f*t),6,-p.age*100,color,fade*.7f);
+                    break;
+                }
+                default:break;
+            }
+            fx.setStyle(Paint.Style.FILL);fx.setAlpha(255);
         }
 
-        private void drawBolt(Canvas c, Pulse pulse) {
-            if (pulse.age < 0 || pulse.age > 0.38f) return;
-            float dx = pulse.hit.x - pulse.from.x, dy = pulse.hit.y - pulse.from.y;
-            float length = (float)Math.hypot(dx, dy);
-            c.save();
-            c.translate(pulse.from.x, pulse.from.y);
-            c.rotate((float)Math.toDegrees(Math.atan2(dy, dx)));
-            Path bolt = new Path();
-            bolt.moveTo(0, 0);
-            for (int i = 1; i < 10; i++)
-                bolt.lineTo(length * i / 10, 14 * (float)Math.sin(3.5 * i + timeSec * 44));
-            bolt.lineTo(length, 0);
+        private void boltStroke(Canvas c,Path line,int color,float fade){
             fx.setStyle(Paint.Style.STROKE);
-            fx.setColor(pulse.hit.code==Game.EV_DRAIN?0xAA22FF9B:0xAA00A6FF);
-            fx.setStrokeWidth(15);
-            c.drawPath(bolt, fx);
-            fx.setColor(0xFFFFFFFF);
-            fx.setStrokeWidth(5);
-            c.drawPath(bolt, fx);
-            c.restore();
+            if(!lowFxDetail){fx.setStrokeWidth(24);fxColor(color,fade*.14f);c.drawPath(line,fx);}
+            fx.setStrokeWidth(10);fxColor(color,fade*.62f);c.drawPath(line,fx);
+            fx.setStrokeWidth(3.3f);fxColor(0xf8ffff,fade*.98f);c.drawPath(line,fx);
+        }
+        private void drawBolt(Canvas c,Pulse p){
+            if(p.age<0||p.age>=p.duration*.82f||p.from==null)return;
+            float t=sat(p.age/(p.duration*.82f)),fade=1-t;
+            float dx=p.hit.x-p.from.x,dy=p.hit.y-p.from.y;
+            float length=(float)Math.hypot(dx,dy);
+            if(length<3)return;
+            float nx=-dy/length,ny=dx/length;
+            int code=p.hit.code;
+            if(code==Game.EV_BLINK){
+                // Streak of the teleport path; rapidly disappears behind destination.
+                for(int k=0;k<3;k++){
+                    float off=(k-1)*9;
+                    fxLine(c,p.from.x+nx*off,p.from.y+ny*off,p.hit.x+nx*off,p.hit.y+ny*off,24-k*5,0xb68cff,fade*.16f);
+                    fxLine(c,p.from.x+nx*off,p.from.y+ny*off,p.hit.x+nx*off,p.hit.y+ny*off,2.5f,0xf3dfff,fade*.74f);
+                }
+                for(int i=0;i<5;i++){
+                    float q=(i+.5f)/5;
+                    fxStamp(c,GLOW_VIOLET,p.from.x+dx*q,p.from.y+dy*q,37,fade*.65f);
+                }
+                return;
+            }
+            if(code==Game.EV_DRAIN){
+                // Braided, flowing green stream: beads travel from victim into caster.
+                for(int k=0;k<2;k++){
+                    Path stream=new Path();stream.moveTo(p.from.x,p.from.y);
+                    for(int i=1;i<13;i++){
+                        float q=i/13f,amp=19*(float)Math.sin(Math.PI*q);
+                        float wiggle=amp*(float)Math.sin(q*11-p.age*18+k*Math.PI);
+                        stream.lineTo(p.from.x+dx*q+nx*wiggle,p.from.y+dy*q+ny*wiggle);
+                    }
+                    stream.lineTo(p.hit.x,p.hit.y);
+                    boltStroke(c,stream,0x32fca3,fade*.74f);
+                }
+                for(int i=0;i<6;i++){
+                    float q=(i/6f+t*1.65f)%1f;
+                    fxStamp(c,GLOW_GREEN,p.from.x+dx*q,p.from.y+dy*q,25,fade*.86f);
+                }
+                fxStamp(c,GLOW_GREEN,p.hit.x,p.hit.y,76,fade*.82f);
+                return;
+            }
+            // Multi-strand lightning, flickering at deterministic visual time.
+            int n=Math.max(7,Math.min(15,(int)(length/22f)+3));
+            float[] bx=boltXs,by=boltYs;
+            Path bolt=new Path();bolt.moveTo(p.from.x,p.from.y);
+            bx[0]=p.from.x;by[0]=p.from.y;
+            for(int j=1;j<n;j++){
+                float q=j/(float)n;
+                float noise=(float)Math.sin(j*17.57f+(int)(p.age*43)*2.56f+p.hit.slot*6.1f);
+                float off=22f*noise*(float)Math.sin(Math.PI*q);
+                bx[j]=p.from.x+dx*q+nx*off;by[j]=p.from.y+dy*q+ny*off;
+                bolt.lineTo(bx[j],by[j]);
+            }
+            bx[n]=p.hit.x;by[n]=p.hit.y;
+            bolt.lineTo(p.hit.x,p.hit.y);
+            boltStroke(c,bolt,0x259fff,fade);
+            for(int i=0;i<(lowFxDetail?2:3);i++){
+                int j=1+i*(n-2)/3;
+                float side=i%2==0?1:-1;
+                Path branch=new Path();branch.moveTo(bx[j],by[j]);
+                branch.lineTo(bx[j]+dx*.055f+nx*24*side,by[j]+dy*.055f+ny*24*side);
+                branch.lineTo(bx[j]+dx*.11f+nx*43*side,by[j]+dy*.11f+ny*43*side);
+                fx.setStyle(Paint.Style.STROKE);fx.setStrokeWidth(8);fxColor(0x4bcaff,fade*.21f);c.drawPath(branch,fx);
+                fx.setStrokeWidth(2);fxColor(0xc5faff,fade*.75f);c.drawPath(branch,fx);
+            }
+            fxStamp(c,GLOW_CYAN,p.from.x,p.from.y,56,fade*.85f);
+            fxStamp(c,GLOW_CYAN,p.hit.x,p.hit.y,75,fade*.85f);
         }
 
         private void drawObstacle(Canvas c, Game.Obstacle o) {
@@ -1578,19 +1894,18 @@ public class MainActivity extends Platform implements Net.Listener {
             c.restore();
         }
 
-        private void drawFlames(Canvas c, Game.Obstacle o) {
-            float t = (o.timer + Game.Obstacle.COOLDOWN) / Game.Obstacle.FLASH;
-            float height = 140 * (float)Math.sin(Math.PI * t);
-            fx.setStyle(Paint.Style.FILL);
-            fx.setColor(0xAAFF4A00);
-            c.drawCircle(o.x, o.y, Game.Obstacle.PAD_RADIUS, fx);
-            for (int i = -2; i <= 2; i++) {
-                float x = o.x + i * 23, y = o.y + 30;
-                float h = height * (0.85f + 0.25f * (float)Math.sin(i * 5 + timeSec * 32));
-                fx.setColor(0xFFFF6918);
-                c.drawOval(new RectF(x-23, y-h, x+23, y), fx);
-                fx.setColor(0xFFFFE462);
-                c.drawOval(new RectF(x-14, y-h*0.62f, x+14, y), fx);
+        private void drawFlames(Canvas c,Game.Obstacle o){
+            float t=sat((o.timer+Game.Obstacle.COOLDOWN)/Game.Obstacle.FLASH);
+            float flare=(float)Math.sin(Math.PI*t);
+            fxStamp(c,GLOW_AMBER,o.x,o.y,108,flare*.72f);
+            energyRing(c,o.x,o.y,Game.Obstacle.PAD_RADIUS,0xff973c,flare,.8f+flare*5);
+            for(int i=-2;i<=2;i++){
+                float flicker=.8f+.2f*(float)Math.sin(timeSec*37+i*7);
+                float h=145*flare*flicker;
+                float x=o.x+i*26,y=o.y+8;
+                fxStamp(c,TEX_FIRE,x+(float)Math.sin(timeSec*13+i)*9,y-h*.52f,
+                    (20+h*.38f)*flicker,flare*.92f);
+                fxStamp(c,GLOW_AMBER,x,y-h*.73f,20+flare*18,flare*.65f);
             }
         }
 
@@ -1628,7 +1943,10 @@ public class MainActivity extends Platform implements Net.Listener {
             for (Game.Event hit : hammerHits)
                 if (hit != null) drawHammerImpact(c, hit);
             // minas
-            if(!gpu) for (Game.Mine m : game.mines) drawMine(c, m);
+            for(Game.Mine m:game.mines){
+                if(!gpu)drawMine(c,m);
+                drawMineFx(c,m);
+            }
             for(Game.Powerup item:game.powerups) drawPickup(c,item,gpu);
             // particulas atras
             drawParticles(c, true);
@@ -1639,15 +1957,20 @@ public class MainActivity extends Platform implements Net.Listener {
                     drawFlames(c, o);
             for (Pulse pulse : pulses) if (pulse.from != null) drawBolt(c, pulse);
             // misseis
-            if(!gpu) for (Game.Projectile p : game.projectiles) drawMissile(c, p);
-            drawParticles(c, false);
+            for(Game.Projectile p:game.projectiles){
+                if(!gpu)drawMissile(c,p);
+                drawProjectileFx(c,p);
+            }
+            drawParticles(c,false);
             // textos flutuantes
             textPaint.setTextAlign(Paint.Align.CENTER);
             textPaint.setTextSize(34f);
             for (FloatText t : floatTexts) {
-                textPaint.setColor(t.color);
-                textPaint.setAlpha(Math.max(0, Math.min(255, (int) (255 * Math.min(1f, t.life / 0.5f)))));
-                c.drawText(t.txt, t.x, t.y, textPaint);
+                int alpha=(int)(255*sat(t.life/.5f));
+                textPaint.setColor(0xff081018);textPaint.setAlpha(alpha);
+                c.drawText(t.txt,t.x+1.8f,t.y+2.8f,textPaint);
+                textPaint.setColor(t.color);textPaint.setAlpha(alpha);
+                c.drawText(t.txt,t.x,t.y,textPaint);
             }
             textPaint.setAlpha(255);
             c.restore();
@@ -1790,6 +2113,23 @@ public class MainActivity extends Platform implements Net.Listener {
             c.restore();
         }
 
+        private void drawMineFx(Canvas c,Game.Mine m){
+            float t=m.armTime>0?1-sat(m.armTime/.8f):.5f+.5f*(float)Math.sin(timeSec*8);
+            int color=m.armTime>0?0xffc45f:0xff705a;
+            fxStamp(c,GLOW_AMBER,m.x,m.y,38+9*t,.24f+.42f*t);
+            fxArc(c,m.x,m.y,31,-90,m.armTime>0?360*t:360,3.5f,color,.5f+.5f*t);
+            if(m.armTime<=0)fxCircle(c,m.x,m.y,36+7*t,2.5f,color,(1-t)*.46f);
+        }
+        private void drawProjectileFx(Canvas c,Game.Projectile p){
+            float cs=(float)Math.cos(p.angle),sn=(float)Math.sin(p.angle);
+            float flame=25+9*(float)Math.sin(timeSec*39+p.owner);
+            float x=p.x-cs*24,y=p.y-sn*24;
+            fxStamp(c,GLOW_AMBER,x,y,28,.74f);
+            fxLine(c,x,y,x-cs*flame,y-sn*flame,11,0xff8d32,.5f);
+            fxLine(c,x,y,x-cs*flame*.72f,y-sn*flame*.72f,4.5f,0xffe4a2,.94f);
+            fxStamp(c,TEX_FIRE,x-cs*flame*.6f,y-sn*flame*.6f,22,.82f);
+        }
+
         // Destroço no chão: marca de queimado + sprite do robô escurecido,
         // com fade-out no último segundo. Sem nome/vida (o robô já morreu).
         private void drawWreck(Canvas c, Wreck wk) {
@@ -1829,19 +2169,26 @@ public class MainActivity extends Platform implements Net.Listener {
             paint.setAlpha(255);
         }
 
-        // Efeito curto apenas no ponto frontal em que a cabeça atingiu o piso.
-        private void drawHammerImpact(Canvas c, Game.Event hit) {
-            float t = hammerAge[hit.slot] / HAMMER_FX_DURATION;
-            float fade = Math.max(0f,1f-t);
-            Paint p = hammerPaint;
-            c.save(); c.translate(hit.x,hit.y);
-            p.setStyle(Paint.Style.FILL); p.setColor(0xFFFFA632);
-            p.setAlpha((int)(110*fade));
-            c.drawCircle(0,0,Game.HAMMER_RADIUS,p);
-            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(5);
-            p.setColor(0xFFFFDF9A); p.setAlpha((int)(255*fade));
-            c.drawCircle(0,0,Game.HAMMER_RADIUS+24*t,p);
-            p.setStyle(Paint.Style.FILL); p.setAlpha(255); c.restore();
+        // Metal impact: a compact hot flash, ground ring and temporary fissures
+        // centered at the real impact point, not at the whole robot.
+        private void drawHammerImpact(Canvas c,Game.Event hit){
+            float t=sat(hammerAge[hit.slot]/HAMMER_FX_DURATION),fade=(1-t)*(1-t);
+            float x=hit.x,y=hit.y,rr=Game.HAMMER_RADIUS+62*easeOut(t);
+            fxStamp(c,GLOW_AMBER,x,y,95,fade*.9f);
+            fxStamp(c,TEX_FIRE,x,y,42,fade*.72f);
+            energyRing(c,x,y,rr,0xffb05b,fade,8);
+            energyRing(c,x,y,rr*.65f,0xffdb99,fade*.65f,4);
+            for(int j=0;j<7;j++){
+                double a=j*Math.PI*2/7+hit.slot*.34;
+                float cs=(float)Math.cos(a),sn=(float)Math.sin(a);
+                Path crack=new Path();crack.moveTo(x+cs*11,y+sn*11);
+                float k=22+j%3*6;
+                crack.lineTo(x+cs*k-sn*5,y+sn*k+cs*5);
+                crack.lineTo(x+cs*(k+18),y+sn*(k+18));
+                fx.setStyle(Paint.Style.STROKE);fx.setStrokeWidth(5);fxColor(0x1c1c24,fade*.8f);c.drawPath(crack,fx);
+                fx.setStrokeWidth(2);fxColor(0xffcc7a,fade*.88f);c.drawPath(crack,fx);
+            }
+            fx.setStyle(Paint.Style.FILL);fx.setAlpha(255);
         }
 
         // Projeção superior do mesmo movimento vertical no fallback Canvas.
@@ -1900,37 +2247,41 @@ public class MainActivity extends Platform implements Net.Listener {
                 c.restore();
             }
             }
-            // serra girando
-            if (r.sawTime > 0) {
-                float fx = r.rx + (float) Math.cos(r.rangle) * 84f;
-                float fy = r.ry + (float) Math.sin(r.rangle) * 84f;
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(7f);
-                paint.setColor(0xCCFFE28A);
-                float start = (timeSec * 900f) % 360f;
-                c.drawArc(new RectF(fx - 42, fy - 42, fx + 42, fy + 42), start, 250f, false, paint);
-                paint.setStyle(Paint.Style.FILL);
+            // Blade is animated in the 3D scene; this low-overdraw corona
+            // adds speed, heat and fine streaks without hiding the metal.
+            if(r.sawTime>0){
+                float x=r.rx+(float)Math.cos(r.rangle)*84f,y=r.ry+(float)Math.sin(r.rangle)*84f;
+                float a=timeSec*1060f;
+                fxStamp(c,GLOW_AMBER,x,y,61,.50f);
+                for(int j=0;j<3;j++){
+                    fxArc(c,x,y,41,a+j*120,76,13,0xffa03c,.16f);
+                    fxArc(c,x,y,41,a+j*120,76,5,0xffd187,.82f);
+                    fxArc(c,x,y,41,a+j*120+8,33,2.5f,0xffffe4,.98f);
+                }
             }
-            // escudo
-            if (r.shieldTime > 0) {
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(5f);
-                paint.setColor(0xAA66CCFF);
-                c.drawCircle(r.rx, r.ry, 72f + (float) Math.sin(timeSec * 8) * 4f, paint);
-                paint.setStyle(Paint.Style.FILL);
+            if(boostFx[r.slot]>0){
+                float fade=sat(boostFx[r.slot]/.58f);
+                float cs=(float)Math.cos(r.rangle),sn=(float)Math.sin(r.rangle);
+                for(int j=-1;j<=1;j+=2){
+                    float x=r.rx-cs*42-sn*j*17,y=r.ry-sn*42+cs*j*17;
+                    float len=(52+36*fade)*(1+.12f*(float)Math.sin(timeSec*32+j));
+                    fxStamp(c,GLOW_CYAN,x,y,45,fade*.81f);
+                    fxLine(c,x,y,x-cs*len,y-sn*len,15,0x2dc8ff,fade*.35f);
+                    fxLine(c,x,y,x-cs*len*.76f,y-sn*len*.76f,5,0xd3faff,fade*.95f);
+                }
             }
-            // Escudo coletável: arco ciano encolhe conforme absorve dano.
-            if(r.pickupShield>0 && r.pickupShieldTime>0){
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setColor(0x5545BEFF); paint.setStrokeWidth(4);
-                c.drawCircle(r.rx,r.ry,80,paint);
-                paint.setColor(0xDD66DDFF);paint.setStrokeWidth(8);
-                float frac=Math.min(1,r.pickupShield/Game.Powerup.SHIELD_HP);
-                c.drawArc(new RectF(r.rx-80,r.ry-80,r.rx+80,r.ry+80),-90,360*frac,false,paint);
-                paint.setStyle(Paint.Style.FILL);
+            // Distinct barriers: Tesla's blue energy shell, hammer's golden
+            // armor plates, and the collectable shield's finite arc.
+            if(r.shieldTime>0)drawShieldFx(c,r);
+            if(r.pickupShield>0&&r.pickupShieldTime>0){
+                float frac=sat(r.pickupShield/Game.Powerup.SHIELD_HP);
+                fxCircle(c,r.rx,r.ry,81,3,0x59dfff,.28f);
+                fxArc(c,r.rx,r.ry,81,-90,360*frac,16,0x36cfff,.22f);
+                fxArc(c,r.rx,r.ry,81,-90,360*frac,6,0xb4f6ff,.9f);
             }
-            // atordoado: estrelas girando
+            // Stun: short orbiting discharges in addition to the familiar stars.
             if (r.stunTime > 0) {
+                for(int j=0;j<3;j++)fxArc(c,r.rx,r.ry,61,timeSec*210+j*120,35,4,0xdab7ff,.76f);
                 textPaint.setTextAlign(Paint.Align.CENTER);
                 textPaint.setTextSize(30f);
                 textPaint.setColor(0xFFFFE259);
@@ -1940,6 +2291,26 @@ public class MainActivity extends Platform implements Net.Listener {
                 }
             }
             drawRobotHealth(c, r);
+        }
+
+        private void drawShieldFx(Canvas c,Game.Robot r){
+            boolean fortress=r.type==1;
+            int color=fortress?0xffcb6a:0x58ccff;
+            float radius=72+(float)Math.sin(timeSec*8)*2.5f;
+            float fade=sat(r.shieldTime/.32f);
+            fxCircle(c,r.rx,r.ry,radius,16,color,fade*.15f);
+            fxCircle(c,r.rx,r.ry,radius,5,color,fade*.82f);
+            for(int i=0;i<6;i++){
+                double a=i*Math.PI/3+(fortress?.52f:timeSec*.55f),b=a+Math.PI/3;
+                float x=r.rx+radius*(float)Math.cos(a),y=r.ry+radius*(float)Math.sin(a);
+                float x2=r.rx+radius*(float)Math.cos(b),y2=r.ry+radius*(float)Math.sin(b);
+                if(fortress){
+                    fxLine(c,x,y,x2,y2,10,color,fade*.20f);
+                    fxLine(c,x,y,x2,y2,3.5f,0xffe9b8,fade*.93f);
+                }else fxArc(c,r.rx,r.ry,radius+5,(float)Math.toDegrees(a),29,3,0xcaf8ff,fade*.90f);
+                fxStamp(c,fortress?GLOW_AMBER:GLOW_CYAN,x,y,13,fade*.68f);
+            }
+            fx.setStyle(Paint.Style.FILL);fx.setAlpha(255);
         }
 
         private void drawRobotHealth(Canvas c, Game.Robot r) {
@@ -1952,16 +2323,32 @@ public class MainActivity extends Platform implements Net.Listener {
             if (frac > 0) c.drawRoundRect(new RectF(x, y, x + bw * frac, y + bh), 5, 5, paint);
         }
 
-        private void drawParticles(Canvas c, boolean smokeOnly) {
-            for (Particle p : particles) {
-                if (p.smoke != smokeOnly) continue;
-                float a = Math.max(0f, Math.min(1f, p.life / p.maxLife));
-                paint.setColor(p.color);
-                paint.setAlpha((int) (a * (p.smoke ? 130 : 255)));
-                float size = p.smoke ? p.size * (1.6f - a * 0.6f) : p.size;
-                c.drawCircle(p.x, p.y, size, paint);
+        private void drawParticles(Canvas c,boolean smokeOnly){
+            for(Particle p:particles){
+                if((p.kind==SMOKE)!=smokeOnly)continue;
+                float a=sat(p.life/p.maxLife),age=1-a;
+                if(p.kind==SMOKE){
+                    // Textured soft-edge volume, grows as opacity dissipates.
+                    fxStamp(c,TEX_SMOKE,p.x,p.y,p.size*(.70f+age*1.35f),
+                        .63f*(float)Math.sqrt(a)*sat(age*9+.2f));
+                }else if(p.kind==EMBER){
+                    fxStamp(c,TEX_FIRE,p.x,p.y,p.size*(.68f+age*.60f),a*.85f);
+                }else if(p.kind==DEBRIS){
+                    float cs=(float)Math.cos(Math.toRadians(p.rotation)),sn=(float)Math.sin(Math.toRadians(p.rotation));
+                    float xx=p.size*cs,yy=p.size*sn;
+                    fxLine(c,p.x-xx,p.y-yy,p.x+xx,p.y+yy,p.size*.94f,0x453f39,a*.80f);
+                    fxLine(c,p.x-xx,p.y-yy,p.x+xx,p.y+yy,2.2f,0xefd1a2,a*.83f);
+                }else{
+                    // Motion elongated sparks, warm/cool core and broad dim streak.
+                    float len=.014f+.017f*a;
+                    float x=p.x-p.vx*len,y=p.y-p.vy*len;
+                    if(!lowFxDetail)fxLine(c,x,y,p.x,p.y,p.size*2f,p.color,a*.24f);
+                    fxLine(c,x,y,p.x,p.y,Math.max(1.3f,p.size*.64f),p.color,a*.84f);
+                    fx.setStyle(Paint.Style.FILL);fxColor(0xffffef,a*.94f);
+                    c.drawCircle(p.x,p.y,Math.max(1,p.size*.45f),fx);
+                }
             }
-            paint.setAlpha(255);
+            fx.setStyle(Paint.Style.FILL);fx.setAlpha(255);
         }
 
         // Mantém o tamanho familiar no celular, mas limita a escala em tablets,
@@ -2311,6 +2698,7 @@ public class MainActivity extends Platform implements Net.Listener {
             switch (id) {
                 case "nome": editName(); break;
                 case "atualizacoes": if(screen==Screen.MENU)checkUpdates();break;
+                case "sairapp": if(screen==Screen.MENU&&supportsExit())exitApplication();break;
                 case "criar": createRoom(); break;
                 case "procurar": openScan(); break;
                 case "treino":

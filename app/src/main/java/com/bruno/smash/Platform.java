@@ -40,6 +40,8 @@ abstract class Platform extends Activity {
     abstract void confirmarNome(String nome, boolean primeiraVez);
     abstract boolean updateMenuAvailable();
     boolean supportsUpdates(){return true;}
+    boolean supportsExit(){return true;}
+    void exitApplication(){finishAndRemoveTask();}
     void checkUpdates(){if(updater!=null)ui.post(updater::manualCheck);}
     void updateMenuEntered(){if(updater!=null)ui.postDelayed(updater::menuEntered,900);}
 
