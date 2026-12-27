@@ -4,7 +4,7 @@ Combate de robôs com visão de cima para Android 7.0 ou superior e Windows 10/1
 Treine contra a IA ou jogue com 2 a 4 pessoas na mesma rede local. Todos os dispositivos
 precisam usar a **mesma versão** do jogo.
 
-**Versão 3.2** · `versionCode 23` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+**Versão 3.3** · `versionCode 24` · `com.bruno.smash` · minSdk 24 · targetSdk 34
 
 ## Baixar para Android
 
@@ -12,7 +12,7 @@ Baixe o APK assinado na [página da versão mais recente](https://github.com/brg
 
 ## Jogar no Windows
 
-Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v3.2-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
+Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v3.3-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
 Mantenha `smash.jar` e `runtime` junto ao executável. O jogo inclui o Java,
 abre em janela redimensionável e aceita um jogador por computador.
 
@@ -70,6 +70,28 @@ Vitórias em rounds e treinos contra a IA não somam pontos.
 
 No treino DIFÍCIL, os bots tomam decisões mais rápidas, atacam com mais precisão e contornam as rodas de espinhos, antecipando sua inércia.
 
+## Atualizações no Android
+
+A partir da v3.3, o menu principal consulta o release público mais recente do
+GitHub em segundo plano, sem conta nem token. Também é possível tocar em
+**ATUALIZAÇÕES**. O jogo só oferece uma versão estável mais nova, e não
+interrompe partidas. O usuário escolhe **BAIXAR** e, depois de verificar
+tamanho, SHA-256, nome do pacote, versão e assinatura oficial, **INSTALAR**.
+Na primeira vez no Android 8+, o sistema pode pedir que o usuário permita
+instalar apps a partir do Smash; a instalação final exige confirmação do
+instalador nativo. O jogo não se atualiza sozinho nem desinstala a versão
+anterior. Não é necessário liberar acesso a todos os arquivos do aparelho.
+
+O atualizador aceita o ativo oficial `smash-vX.Y.apk` com metadados de SHA-256
+do GitHub. Versões publicadas com a mesma chave oficial preservam os dados
+do app. Se o aparelho estiver offline, o jogo funciona sem atualização.
+O recurso é exclusivo da edição Android. Para testar a parte de consulta e
+integridade em uma JVM, compile `tools/UpdateReleaseRegression.java`,
+`Game.java` e `UpdateRelease.java` com o JAR de org.json no classpath (o app
+usa o org.json nativo do Android). O teste também aceita dois argumentos:
+o JSON de `releases/latest` e o APK correspondente; acrescente `--live`
+para verificar o HTTPS diretamente.
+
 ## Gerar o pacote Windows no Linux
 
 Use JDK 17+, Bash, curl, zip, unzip, Python 3 com Pillow e MinGW-w64 x64
@@ -107,7 +129,7 @@ Com JDK 21, se o D8 do Build Tools 34 falhar, use o Build Tools 36.1.0:
 ANDROID_BUILD_TOOLS_VERSION=36.1.0 bash ./build-manual.sh
 ```
 
-O script verifica a assinatura e gera `smash-v3.2.apk`
+O script verifica a assinatura e gera `smash-v3.3.apk`
 na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
 
 **Para manter o nickname e a pontuação**, atualize o jogo por cima da instalação
@@ -247,6 +269,7 @@ de Canvas usadas pelas telas compartilhadas. O lançador nativo fica em `desktop
 
 ## Histórico de versões
 
+- **v3.3** (versionCode 24, 27/12/2026) — Atualizador Android via GitHub Releases: consulta no menu, download confirmado, SHA-256, pacote, versão e certificado oficial verificados; instalação confirmada pelo sistema.
 - **v3.2** (versionCode 23, 27/12/2026) — Controles compactos em telas grandes/alta resolução, power-ups ativados por padrão e COMBO opcional (desligado por padrão) no treino e multiplayer; quando habilitado, recarga independente de 26 s para todos os participantes.
 - **v3.1** (versionCode 22, 27/12/2026) — Materiais procedurais com normal e roughness, iluminação golden hour, sombras suaves, AO/SSS aproximados, reflexos planares/ambiente, neblina de altura, bloom, motion blur localizado, ACES e resolução adaptativa.
 - **v3.0** (versionCode 21, 27/12/2026) — Removido o COMBO; permanecem três poderes individuais. Direcional liberado durante a contagem, com movimento e poderes bloqueados até a largada.

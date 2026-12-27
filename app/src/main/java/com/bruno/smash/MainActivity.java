@@ -386,10 +386,15 @@ public class MainActivity extends Platform implements Net.Listener {
         return sb.length() == 0 ? "ninguém" : sb.toString();
     }
 
+    boolean updateMenuAvailable(){
+        synchronized(stateLock){return screen==Screen.MENU&&!backgrounded&&prefs.getBoolean("nome_escolhido",false);}
+    }
+
     private void leaveToMenu() {
         resetGame();
         screen = Screen.MENU;
         audio.setMusicIntensity(false);
+        updateMenuEntered();
     }
 
     private void rematchToLobby() {
@@ -659,6 +664,7 @@ public class MainActivity extends Platform implements Net.Listener {
         }
         prefs.edit().putString("nome", playerName).putBoolean("nome_escolhido", true).apply();
         if (primeiraVez) ui.postDelayed(this::mostrarErroAnteriorSeHouver, 500);
+        updateMenuEntered();
     }
 
     private void chooseType(int type) {
@@ -1236,7 +1242,10 @@ public class MainActivity extends Platform implements Net.Listener {
             button(c,"treino","CENTRO DE TREINAMENTO  /  IA",mid,h*.730f,bw,bh,0xFF2E8B4F,true);
             button(c,"pontuacao","RANKING  /  "+score.winsOf(myId)+" VITÓRIAS",mid,h*.845f,bw,bh,0xFF8A6D1F,true);
             button(c,"mudo",audio.muted ? "SOM: OFF" : "SOM: ON",w*.115f,h*.951f,w*.20f,bh*.65f,0xFF444B5A,true);
-            uiLabel(c,"v"+Game.VERSION+"  /  IP "+displayedIp()+"   •   MESMA WI-FI E VERSÃO",w*.963f,h*.965f,h*.027f,w*.70f,UI_MUTED,Paint.Align.RIGHT,false);
+            if(supportsUpdates()){
+                button(c,"atualizacoes","ATUALIZAÇÕES",w*.362f,h*.951f,w*.26f,bh*.65f,0xFF245D60,true);
+                uiLabel(c,"v"+Game.VERSION+"  /  IP "+displayedIp()+"   •   MESMA WI-FI E VERSÃO",w*.963f,h*.965f,h*.027f,w*.45f,UI_MUTED,Paint.Align.RIGHT,false);
+            }else uiLabel(c,"v"+Game.VERSION+"  /  IP "+displayedIp()+"   •   MESMA WI-FI E VERSÃO",w*.963f,h*.965f,h*.027f,w*.70f,UI_MUTED,Paint.Align.RIGHT,false);
         }
 
         private void drawScore(Canvas c, int w, int h) {
@@ -2301,6 +2310,7 @@ public class MainActivity extends Platform implements Net.Listener {
             audio.click();
             switch (id) {
                 case "nome": editName(); break;
+                case "atualizacoes": if(screen==Screen.MENU)checkUpdates();break;
                 case "criar": createRoom(); break;
                 case "procurar": openScan(); break;
                 case "treino":

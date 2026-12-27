@@ -82,6 +82,9 @@ abstract class Platform {
 
     void setContentView(Surface view) { surface = view; }
     float controlDensity() { return 1f; }
+    boolean supportsUpdates(){return false;}
+    void checkUpdates(){}
+    void updateMenuEntered(){}
     boolean drawArena3D(ArenaScene scene) { return false; }
     Bitmap image(String name) {
         try { return new Bitmap(ImageIO.read(getClass().getResource("/drawable-nodpi/"+name+".png"))); }
