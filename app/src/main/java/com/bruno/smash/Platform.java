@@ -9,6 +9,8 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.os.Build;
+import android.net.wifi.WifiManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -29,6 +31,7 @@ abstract class Platform extends Activity {
     SharedPreferences prefs;
     private ArenaGL arenaGL;
     private AppUpdater updater;
+    private WifiManager.WifiLock lanWifiLock;
     final Handler ui = new Handler(Looper.getMainLooper());
     boolean requestAddress() { return false; }
     abstract void initialize();
@@ -42,6 +45,35 @@ abstract class Platform extends Activity {
     boolean supportsUpdates(){return true;}
     boolean supportsExit(){return true;}
     void exitApplication(){finishAndRemoveTask();}
+
+    /** Android 10+: modo de baixa latência solicitado ao driver enquanto uma
+     * sessão LAN está em primeiro plano. Em versões antigas, high-perf pede
+     * que o rádio não durma. Não altera a rede do usuário nem força Wi-Fi ON.
+     * isHeld significa solicitação adquirida, não garantia de suporte do rádio. */
+    @SuppressWarnings("deprecation")
+    void setLanLatencyMode(boolean enabled){
+        if(!enabled){
+            if(lanWifiLock!=null){
+                try{if(lanWifiLock.isHeld())lanWifiLock.release();}catch(RuntimeException ignored){}
+                lanWifiLock=null;
+            }
+            return;
+        }
+        if(lanLatencyModeRequested())return;
+        try{
+            WifiManager wifi=(WifiManager)getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if(wifi==null)return;
+            int mode=Build.VERSION.SDK_INT>=29?WifiManager.WIFI_MODE_FULL_LOW_LATENCY:WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+            lanWifiLock=wifi.createWifiLock(mode,"Smash:LAN-interativa");
+            lanWifiLock.setReferenceCounted(false);
+            lanWifiLock.acquire();
+        }catch(RuntimeException unavailable){
+            setLanLatencyMode(false); // funciona normalmente em dispositivos sem suporte
+        }
+    }
+    boolean lanLatencyModeRequested(){
+        try{return lanWifiLock!=null&&lanWifiLock.isHeld();}catch(RuntimeException unavailable){return false;}
+    }
     void checkUpdates(){if(updater!=null)ui.post(updater::manualCheck);}
     void updateMenuEntered(){if(updater!=null)ui.postDelayed(updater::menuEntered,900);}
 

@@ -75,7 +75,67 @@ public class Net {
             this.socket=socket;this.host=host;this.port=port;
         }
     }
-    private final ConcurrentHashMap<Integer, Long> clientSeen = new ConcurrentHashMap<>();
+    private static final int HOST_CONTROLS_LIMIT = 64, HOST_MATCH_LIMIT = 2, HOST_EDGES_LIMIT = 32;
+    private final Object telemetryLock = new Object();
+    private volatile HostSession hostSession;
+    // Identidade imutável do endpoint por conexão (não apenas uma vaga);
+    // mensagens recebidas antes de uma reconexão não valem na nova sessão.
+    private final ConcurrentHashMap<Integer, Peer> peers = new ConcurrentHashMap<>();
+    private static final class DelaySample {
+        final long atNs; final int ms;
+        DelaySample(long atNs,int ms){this.atNs=atNs;this.ms=ms;}
+    }
+    private static final class Peer {
+        final InetAddress addr; final int port;
+        volatile long lastSeenNs=System.nanoTime();
+        volatile DelaySample processing;
+        Peer(InetAddress addr,int port){this.addr=addr;this.port=port;}
+        boolean matches(DatagramPacket p){return addr.equals(p.getAddress())&&port==p.getPort();}
+        synchronized void touch(long now){if(now-lastSeenNs>0)lastSeenNs=now;}
+    }
+    private static final class HostMessage {
+        final String[] f; final long receivedNs; final InetAddress addr; final int port; final Peer peer;
+        HostMessage(String[] f,long receivedNs,DatagramPacket p,Peer peer){
+            this.f=f;this.receivedNs=receivedNs;addr=p.getAddress();port=p.getPort();this.peer=peer;
+        }
+        int slot(){return parseInt(f[2]);}
+        long seq(){return f.length>10?parseLong(f[10]):-1;}
+        int round(){return f.length>11?parseInt(f[11]):-1;}
+        boolean edge(){return f[5].equals("1")||f[6].equals("1")||(f.length>8&&f[8].equals("1"))||(f.length>9&&f[9].equals("1"));}
+        DatagramPacket packet(){return new DatagramPacket(new byte[0],0,addr,port);}
+    }
+    private static final class InputBatch {
+        HostMessage latest;
+        long directionSince;
+        final ArrayDeque<HostMessage> edges=new ArrayDeque<>();
+        boolean sameMatch(HostMessage m){
+            return latest.peer==m.peer&&latest.f[7].equals(m.f[7])&&latest.round()==m.round();
+        }
+        void add(HostMessage m){
+            // Heartbeats idênticos não mascaram há quanto tempo a direção
+            // efetivamente espera para ser aplicada.
+            if(latest==null || m.seq()>latest.seq() || (m.seq()<0&&latest.seq()<0)){
+                boolean same=latest!=null&&latest.f[3].equals(m.f[3])&&latest.f[4].equals(m.f[4]);
+                if(!same)directionSince=m.receivedNs;
+                latest=m;
+            }
+            if(m.edge()){
+                for(HostMessage e:edges)if(m.seq()>=0&&e.seq()==m.seq())return;
+                if(edges.size()>=HOST_EDGES_LIMIT)edges.removeFirst();
+                edges.addLast(m);
+            }
+        }
+    }
+    private static final class HostSession {
+        final DatagramSocket socket;
+        final ArrayDeque<HostMessage> controls=new ArrayDeque<>();
+        final List<InputBatch>[] inputs;
+        @SuppressWarnings("unchecked") HostSession(DatagramSocket socket){
+            this.socket=socket;inputs=(List<InputBatch>[])new List<?>[Game.MAX_PLAYERS];
+            for(int i=0;i<inputs.length;i++)inputs[i]=new ArrayList<>(HOST_MATCH_LIMIT);
+        }
+        boolean hasInput(){for(List<InputBatch> list:inputs)if(!list.isEmpty())return true;return false;}
+    }
     private final ConcurrentHashMap<Integer, InetAddress> clientAddr = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, Integer> clientPort = new ConcurrentHashMap<>();
     private volatile boolean scanning = false;
@@ -100,9 +160,9 @@ public class Net {
     private final long[] lastInputSeq = new long[Game.MAX_PLAYERS];
     private final int[] inputWindow = new int[Game.MAX_PLAYERS];
     private static final long FRESH_NS = 5_000_000_000L;
-    private boolean pingPending, haveRtt, haveState;
-    private long pingSentNs, rttAtNs, stateAtNs;
-    private int lastRtt = -1;
+    private boolean pingPending, haveRtt, haveState, haveProcessing;
+    private long pingSentNs, rttAtNs, stateAtNs, processingAtNs;
+    private int lastRtt = -1, lastProcessing = -1;
     private final int[] guestRtt = new int[Game.MAX_PLAYERS];
     private final long[] guestRttAt = new long[Game.MAX_PLAYERS];
     // LOBBY pode antecipar o ID/fase do STATE; comparamos só snapshots.
@@ -119,14 +179,16 @@ public class Net {
     private void resetSlotMeasures(int slot) {
         lastInputSeq[slot] = -1;
         inputWindow[slot] = 0;
-        guestRtt[slot] = -1;
-        guestRttAt[slot] = 0;
+        synchronized(telemetryLock){
+            guestRtt[slot] = -1;
+            guestRttAt[slot] = 0;
+        }
     }
 
     private void resetMeasurements() {
         for (int i = 0; i < Game.MAX_PLAYERS; i++) resetSlotMeasures(i);
-        pingPending = haveRtt = haveState = false;
-        lastRtt = -1; lastStateRound = -1; lastStateMatch = "";
+        pingPending = haveRtt = haveState = haveProcessing = false;
+        lastRtt = lastProcessing = -1; lastStateRound = -1; lastStateMatch = "";
         txInputSeq = 0;
     }
 
@@ -140,16 +202,35 @@ public class Net {
         synchronized (lock) {
             long now = System.nanoTime();
             if (!isHost) return haveRtt && fresh(now, rttAtNs) ? lastRtt : -1;
-            boolean connectedGuest = false;
-            int max = -1;
-            for (int i = 1; i < Game.MAX_PLAYERS; i++) {
-                Game.Player p = game.players[i];
-                if (p == null || p.ai || !p.connected || !clientAddr.containsKey(i)) continue;
-                connectedGuest = true;
-                if (guestRtt[i] >= 0 && fresh(now, guestRttAt[i]))
-                    max = Math.max(max, guestRtt[i]);
+            synchronized(telemetryLock) {
+                boolean connectedGuest = false;
+                int max = -1;
+                for (int i = 1; i < Game.MAX_PLAYERS; i++) {
+                    Game.Player p = game.players[i];
+                    if (p == null || p.ai || !p.connected || !peers.containsKey(i)) continue;
+                    connectedGuest = true;
+                    if (guestRtt[i] >= 0 && fresh(now, guestRttAt[i]))
+                        max = Math.max(max, guestRtt[i]);
+                }
+                return connectedGuest ? max : 0;
             }
-            return connectedGuest ? max : 0;
+        }
+    }
+
+    /** Espera medida no host entre receber um comando e aplicá-lo. Não
+     *  mistura latência do Wi-Fi nem tempo de ida/volta do pacote. */
+    public int processingDelayMs() {
+        synchronized(lock){
+            long now=System.nanoTime();
+            if(!isHost) return haveProcessing&&fresh(now,processingAtNs)?lastProcessing:-1;
+            int max=-1;
+            for(int i=1;i<Game.MAX_PLAYERS;i++){
+                Peer peer=peers.get(i);Game.Player p=game.players[i];
+                if(peer==null||p==null||p.ai||!p.connected)continue;
+                DelaySample sample=peer.processing;
+                if(sample!=null&&fresh(now,sample.atNs))max=Math.max(max,sample.ms);
+            }
+            return max;
         }
     }
 
@@ -208,6 +289,12 @@ public class Net {
         } catch (Exception ignored) {}
     }
 
+    // Solicitação de baixa latência ao SO; não depende dela nem presume
+    // prioridade no AP/roteador.
+    private static void requestLowDelay(DatagramSocket s){
+        try{s.setTrafficClass(0x10);}catch(Exception ignored){}
+    }
+
     // ---------------- HOST ----------------
     public boolean startHost() {
         stop();
@@ -219,21 +306,25 @@ public class Net {
             try { socket = new DatagramSocket(); socket.setBroadcast(true); socket.setSoTimeout(500); }
             catch (Exception e2) { return false; }
         }
+        requestLowDelay(socket);
         isHost = true; running = true; mySlot = 0;
-        rxThread = new Thread(this::hostLoop, "smash-host");
+        HostSession session=new HostSession(socket);hostSession=session;
+        rxThread = new Thread(()->hostLoop(session), "smash-host-rx");
         rxThread.setDaemon(true); rxThread.start();
-        discoveryThread = new Thread(this::discoveryResponder, "smash-discovery");
+        Thread dispatcher=new Thread(()->hostDispatch(session),"smash-host-input");
+        dispatcher.setDaemon(true);dispatcher.start();
+        discoveryThread = new Thread(()->discoveryResponder(session), "smash-discovery");
         discoveryThread.setDaemon(true); discoveryThread.start();
         return true;
     }
 
-    private void discoveryResponder() {
+    private void discoveryResponder(HostSession session) {
         DatagramSocket ds = null;
         try {
             ds = new DatagramSocket(DISCOVERY_PORT);
             ds.setBroadcast(true); ds.setSoTimeout(500);
             byte[] buf = new byte[1024];
-            while (running && isHost) {
+            while (currentHost(session)) {
                 DatagramPacket p = new DatagramPacket(buf, buf.length);
                 try { ds.receive(p); } catch (Exception e) { continue; }
                 String msg = new String(p.getData(), 0, p.getLength(), StandardCharsets.UTF_8);
@@ -241,9 +332,10 @@ public class Net {
                 if (f.length >= 2 && f[0].equals(MAGIC) && f[1].equals("DISCOVER")) {
                     String reply;
                     synchronized (lock) {
+                        if(!currentHost(session))return;
                         String hostName = game.players[0] != null ? game.players[0].name : "Host";
                         reply = MAGIC + "|ROOM|" + Game.VERSION + "|" + hostName + "|"
-                            + game.playerCount() + "|" + Game.MAX_PLAYERS + "|" + socket.getLocalPort()
+                            + game.playerCount() + "|" + Game.MAX_PLAYERS + "|" + session.socket.getLocalPort()
                             + "|" + (game.phase == Game.PH_LOBBY ? "lobby" : "jogando");
                     }
                     send(ds, reply, p.getAddress(), p.getPort());
@@ -253,33 +345,165 @@ public class Net {
         } finally { if (ds != null) ds.close(); }
     }
 
-    private void hostLoop() {
-        byte[] buf = new byte[8192];
-        while (running && isHost) {
-            DatagramPacket p = new DatagramPacket(buf, buf.length);
-            try { socket.receive(p); }
-            catch (Exception e) {
-                synchronized (lock) {
-                    if (!running || !isHost) return;
-                    checkClientTimeouts();
+    private boolean currentHost(HostSession session){
+        return hostSession==session&&running&&isHost&&!session.socket.isClosed();
+    }
+    private void touchPeer(int slot,long receivedNs){
+        Peer peer=peers.get(slot);
+        if(peer!=null)peer.touch(receivedNs);
+    }
+
+    /** Recebe continuamente mesmo quando o host pinta um quadro demorado;
+     *  PING só mede ida/volta do enlace e INPUT nunca forma backlog de direção. */
+    private void hostLoop(HostSession session){
+        byte[] buf=new byte[8192];
+        while(currentHost(session)){
+            DatagramPacket p=new DatagramPacket(buf,buf.length);
+            try{session.socket.receive(p);}catch(Exception e){if(!currentHost(session))return;continue;}
+            long now=System.nanoTime();
+            String[] f=new String(p.getData(),0,p.getLength(),StandardCharsets.UTF_8).split("\\|",-1);
+            if(f.length<3||!MAGIC.equals(f[0]))continue;
+            try{
+                String kind=f[1];int slot=kind.equals("JOIN")?-1:parseInt(f[2]);
+                Peer peer=slot>=1&&slot<Game.MAX_PLAYERS?peers.get(slot):null;
+                if(!kind.equals("JOIN")&&(peer==null||!peer.matches(p)))continue;
+                if(peer!=null)peer.touch(now);
+                if(kind.equals("PING")&&f.length>=6){
+                    // Leitura/eco sem a trava da cena. O atraso medido de
+                    // aplicação do INPUT, se existente, segue no PONG.
+                    if(!currentHost(session)||peers.get(slot)!=peer)continue;
+                    echoPing(session.socket,p,slot,peer,f,now);
+                    if(!f[5].equals("1"))continue; // recuperação é a única tarefa de jogo
                 }
-                continue;
+                HostMessage m=new HostMessage(f,now,p,peer);
+                synchronized(session.controls){
+                    if(!currentHost(session))return;
+                    if(kind.equals("INPUT")&&f.length>=8){
+                        List<InputBatch> list=session.inputs[slot];
+                        InputBatch batch=null;
+                        for(InputBatch candidate:list)if(candidate.sameMatch(m)){batch=candidate;break;}
+                        if(batch==null){
+                            if(list.size()>=HOST_MATCH_LIMIT)list.remove(0);
+                            batch=new InputBatch();list.add(batch);
+                        }
+                        batch.add(m);
+                    }else{
+                        if(!(kind.equals("JOIN")||kind.equals("SET")||kind.equals("IN")
+                          ||kind.equals("LEAVE")||kind.equals("PING")||kind.equals("SCORE")))continue;
+                        // Pings de recuperação/joins repetidos são idempotentes;
+                        // não ocupam toda a fila durante um bloqueio de render.
+                        if(kind.equals("PING")||kind.equals("JOIN")){
+                            HostMessage duplicate=null;
+                            for(HostMessage old:session.controls)
+                                if(old.f[1].equals(kind)&&old.addr.equals(m.addr)&&old.port==m.port){duplicate=old;break;}
+                            if(duplicate!=null)session.controls.remove(duplicate);
+                        }
+                        if(session.controls.size()>=HOST_CONTROLS_LIMIT){
+                            HostMessage victim=null;
+                            for(HostMessage old:session.controls)
+                                if(!old.f[1].equals("JOIN")&&!old.f[1].equals("LEAVE")){victim=old;break;}
+                            if(victim==null)victim=session.controls.peekFirst();
+                            session.controls.remove(victim);
+                        }
+                        session.controls.addLast(m);
+                    }
+                    session.controls.notifyAll();
+                }
+            }catch(Exception ignored){}
+        }
+    }
+
+    private void echoPing(DatagramSocket sock,DatagramPacket p,int slot,Peer peer,String[] f,long now){
+        long stamp;
+        try{stamp=Long.parseLong(f[3]);}catch(NumberFormatException bad){return;}
+        synchronized(telemetryLock){
+            if(peers.get(slot)!=peer)return;
+            int report=parseInt(f[4]);
+            guestRtt[slot]=report>=0&&report<=5000?report:-1;
+            guestRttAt[slot]=now;
+        }
+        DelaySample sample=peer.processing;
+        int delay=sample!=null&&fresh(now,sample.atNs)?sample.ms:-1;
+        send(sock,MAGIC+"|PONG|"+stamp+"|"+delay,p.getAddress(),p.getPort());
+    }
+
+    private void hostDispatch(HostSession session){
+        while(currentHost(session)){
+            synchronized(session.controls){
+                if(currentHost(session)&&session.controls.isEmpty()&&!session.hasInput())
+                    try{session.controls.wait(500);}catch(InterruptedException e){return;}
             }
-            String msg = new String(p.getData(), 0, p.getLength(), StandardCharsets.UTF_8);
-            String[] f = msg.split("\\|", -1);
-            if (f.length < 2 || !f[0].equals(MAGIC)) continue;
-            try {
-              synchronized (lock) {
-                  if (!running || !isHost) return;
-                  handleHostMessage(f, p);
-              }
-            } catch (Exception ignored) {}
+            synchronized(lock){
+                if(!currentHost(session))return;
+                HostMessage control;
+                List<InputBatch> work=new ArrayList<>(Game.MAX_PLAYERS);
+                synchronized(session.controls){
+                    // JOIN/LEAVE em ordem: respeita a identidade da conexão.
+                    control=session.controls.pollFirst();
+                    for(List<InputBatch> list:session.inputs){
+                        for(InputBatch batch:list){
+                            boolean leaving=false;
+                            for(HostMessage queued:session.controls)
+                                if(queued.peer==batch.latest.peer&&queued.f[1].equals("LEAVE")){leaving=true;break;}
+                            if(!leaving)work.add(batch);
+                        }
+                        list.clear();
+                    }
+                }
+                if(control!=null&&(control.f[1].equals("JOIN")||control.f[1].equals("LEAVE"))){
+                    dispatchControl(control);
+                    control=null;
+                }
+                // Prioriza comandos atuais dos pilotos antes de SCORE etc.
+                for(InputBatch batch:work)try{applyBatch(batch);}catch(Exception ignored){}
+                if(control!=null)dispatchControl(control);
+                checkClientTimeouts();
+            }
+        }
+    }
+
+    private void dispatchControl(HostMessage m){
+        try{
+            if(m.peer!=null&&peers.get(m.slot())!=m.peer)return;
+            handleHostMessage(m.f,m.packet(),m.receivedNs,true);
+        }catch(Exception ignored){}
+    }
+
+    private void applyBatch(InputBatch batch){
+        HostMessage m=batch.latest;int slot=m.slot();
+        if(peers.get(slot)!=m.peer)return;
+        if(game.phase==Game.PH_LOBBY){sendLobbyTo(slot);return;}
+        if(game.matchId.isEmpty()||!m.f[7].equals(game.matchId)
+          ||(m.round()>=0&&m.round()!=game.round))return;
+        enteredSlots.add(slot);
+        long oldest=Long.MAX_VALUE;
+        boolean applied=applyInput(slot,m.f);
+        if(applied)oldest=batch.directionSince;
+        // Depois de aplicar a direção mais nova, a janela de sequências
+        // preserva cada ação única recente sem rebobinar o direcional.
+        for(HostMessage edge:batch.edges){
+            if(edge==m)continue;
+            if(applyInput(slot,edge.f)){
+                oldest=Math.min(oldest,edge.receivedNs);applied=true;
+            }
+        }
+        if(applied){
+            long now=System.nanoTime(),elapsed=Math.max(0,now-oldest);
+            int ms=(int)Math.min(9999,(elapsed+500_000L)/1_000_000L);
+            DelaySample previous=m.peer.processing;
+            // Conserva o pico por 1,5 s: um heartbeat rápido logo depois
+            // não esconde uma fila longa antes do próximo PING.
+            if(previous==null||now-previous.atNs>1_500_000_000L||ms>=previous.ms)
+                m.peer.processing=new DelaySample(now,ms);
         }
     }
 
     /** Trata uma mensagem de cliente. Chamado sob a trava de estado;
      *  separado do loop de socket para testar o protocolo headless. */
     void handleHostMessage(String[] f, DatagramPacket p) {
+        handleHostMessage(f,p,System.nanoTime(),false);
+    }
+    private void handleHostMessage(String[] f,DatagramPacket p,long receivedNs,boolean fastPing) {
                 switch (f[1]) {
                     case "JOIN": handleJoin(f, p); break;
                     case "SET": {
@@ -296,7 +520,7 @@ public class Net {
                             if (game.phase == Game.PH_LOBBY || game.phase == Game.PH_PREP)
                                 game.players[slot].type = Game.clampType(Integer.parseInt(f[3]));
                             game.players[slot].ready = f[4].equals("1");
-                            clientSeen.put(slot, System.currentTimeMillis());
+                            touchPeer(slot,receivedNs);
                             broadcastLobby();
                             // se a partida já começou (ou está na
                             // preparação), manda também o estado: cliente
@@ -309,7 +533,7 @@ public class Net {
                     case "INPUT": {
                         int slot = Integer.parseInt(f[2]);
                         if (validClient(slot, p)) {
-                            clientSeen.put(slot, System.currentTimeMillis());
+                            touchPeer(slot,receivedNs);
                             // INPUT só é enviado da tela da arena e carrega o
                             // ID da partida: é o ACK de "entrei na partida"
                             if (f.length > 7 && game.phase != Game.PH_LOBBY
@@ -327,7 +551,7 @@ public class Net {
                         // ACK explícito de entrada na partida (IN|slot|matchId)
                         int slot = Integer.parseInt(f[2]);
                         if (validClient(slot, p)) {
-                            clientSeen.put(slot, System.currentTimeMillis());
+                            touchPeer(slot,receivedNs);
                             if (f.length > 3 && game.phase != Game.PH_LOBBY
                                     && !game.matchId.isEmpty() && f[3].equals(game.matchId))
                                 enteredSlots.add(slot);
@@ -342,19 +566,10 @@ public class Net {
                     case "PING": {
                         int slot = Integer.parseInt(f[2]);
                         if (validClient(slot, p)) {
-                            clientSeen.put(slot, System.currentTimeMillis());
-                            // PING|slot|nanoTime|RTT recente|recuperarLobby
-                            // O host ecoa o carimbo do convidado, sem comparar
-                            // relógios de máquinas diferentes.
-                            if (f.length >= 6) {
-                                long stamp;
-                                try { stamp = Long.parseLong(f[3]); }
-                                catch (NumberFormatException badStamp) { break; }
-                                int report = parseInt(f[4]);
-                                guestRtt[slot] = report >= 0 && report <= 5000 ? report : -1;
-                                guestRttAt[slot] = System.nanoTime();
-                                send(socket, MAGIC + "|PONG|" + stamp, p.getAddress(), p.getPort());
-                            }
+                            touchPeer(slot,receivedNs);
+                            // Na rede real o receptor já ecoou imediatamente.
+                            // Fixtures diretas preservam o mesmo comportamento.
+                            if(!fastPing&&f.length>=6)echoPing(socket,p,slot,peers.get(slot),f,receivedNs);
                             // Só se o cliente estiver tentando recuperar o
                             // lobby; ping na arena não dispara outro snapshot.
                             boolean recoverLobby = f.length < 6 || f[5].equals("1");
@@ -370,7 +585,7 @@ public class Net {
                         // repassa para todos (propaga o ponto novo na hora)
                         int slot = Integer.parseInt(f[2]);
                         if (validClient(slot, p)) {
-                            clientSeen.put(slot, System.currentTimeMillis());
+                            touchPeer(slot,receivedNs);
                             if (f.length > 3 && score.merge(Score.deserialize(f[3]))) {
                                 listener.onScoreChanged();
                                 broadcastScore();
@@ -382,9 +597,9 @@ public class Net {
                 checkClientTimeouts();
     }
 
-    private void applyInput(int slot, String[] f) {
+    private boolean applyInput(int slot, String[] f) {
         Game.Robot r = game.robots[slot];
-        if (r == null) return;
+        if (r == null || (f.length>11&&parseInt(f[11])!=game.round)) return false;
         long seq = f.length > 10 ? parseLong(f[10]) : -1;
         boolean newer = true;
         if (seq >= 0) {
@@ -395,27 +610,27 @@ public class Net {
                 lastInputSeq[slot] = seq;
             } else {
                 long ago = last-seq;
-                if (ago >= 32) return;
+                if (ago >= 32) return false;
                 int mask = 1 << (int)ago;
-                if ((inputWindow[slot] & mask) != 0) return; // duplicado
+                if ((inputWindow[slot] & mask) != 0) return false; // duplicado
                 inputWindow[slot] |= mask;
                 newer = false;
             }
         } else if (lastInputSeq[slot] >= 0 || f.length > 10) {
             // Não permita que um pacote sem sequência desfaça estado novo.
             // Fixtures/formatos antigos são aceitos até receber uma sequência.
-            return;
+            return false;
         }
         game.setInput(slot,newer?Float.parseFloat(f[3]):r.jx,
             newer?Float.parseFloat(f[4]):r.jy,
             f[5].equals("1"),f[6].equals("1"),f.length>8&&f[8].equals("1"),
             f.length>9&&f[9].equals("1"));
+        return true;
     }
 
     private boolean validClient(int slot, DatagramPacket p) {
-        InetAddress a = clientAddr.get(slot);
-        return a != null && a.equals(p.getAddress())
-            && Integer.valueOf(p.getPort()).equals(clientPort.get(slot));
+        Peer peer=peers.get(slot);
+        return peer!=null&&peer.matches(p);
     }
 
     private void handleJoin(String[] f, DatagramPacket p) {
@@ -437,10 +652,13 @@ public class Net {
             boolean sameAddr = a != null && a.equals(p.getAddress());
             if (sameDevice || (sameAddr && deviceId.isEmpty())) {
                 // Uma nova conexão reinicia a sequência. JOIN repetido não.
-                if (!validClient(s, p)) { lastSetSeq.remove(s); resetSlotMeasures(s); }
+                if (!validClient(s, p)) {
+                    peers.remove(s);lastSetSeq.remove(s);resetSlotMeasures(s);
+                    peers.put(s,new Peer(p.getAddress(),p.getPort()));
+                }
                 clientAddr.put(s, p.getAddress());
                 clientPort.put(s, p.getPort());
-                clientSeen.put(s, System.currentTimeMillis());
+                touchPeer(s,System.nanoTime());
                 game.players[s].connected = true;
                 if (!deviceId.isEmpty()) game.players[s].deviceId = deviceId;
                 if (f.length > 3) game.players[s].name = Game.sanitize(f[3]);
@@ -467,7 +685,7 @@ public class Net {
         resetSlotMeasures(pl.slot);
         clientAddr.put(pl.slot, p.getAddress());
         clientPort.put(pl.slot, p.getPort());
-        clientSeen.put(pl.slot, System.currentTimeMillis());
+        peers.put(pl.slot,new Peer(p.getAddress(),p.getPort()));
         send(socket, MAGIC + "|ACCEPT|" + pl.slot + "|" + Game.VERSION, p.getAddress(), p.getPort());
         sendScoreTo(pl.slot); // tabela unificada chega junto com a entrada no lobby
         broadcastLobby();
@@ -476,7 +694,7 @@ public class Net {
     }
 
     private void removeClient(int slot) {
-        clientAddr.remove(slot); clientPort.remove(slot); clientSeen.remove(slot);
+        peers.remove(slot); clientAddr.remove(slot); clientPort.remove(slot);
         enteredSlots.remove(slot);
         lastSetSeq.remove(slot);
         resetSlotMeasures(slot);
@@ -492,10 +710,10 @@ public class Net {
     }
 
     private void checkClientTimeouts() {
-        long now = System.currentTimeMillis();
-        for (Integer slot : new ArrayList<>(clientSeen.keySet())) {
-            Long seen = clientSeen.get(slot);
-            if (seen != null && now - seen > 7000) removeClient(slot);
+        long now=System.nanoTime();
+        for(int slot=1;slot<Game.MAX_PLAYERS;slot++){
+            Peer peer=peers.get(slot);
+            if(peer!=null&&now-peer.lastSeenNs>7_000_000_000L)removeClient(slot);
         }
     }
 
@@ -735,6 +953,7 @@ public class Net {
             hostAddr = InetAddress.getByName(room.ip);
             hostPort = room.port > 0 ? room.port : GAME_PORT;
         } catch (Exception e) { return false; }
+        requestLowDelay(socket);
         isHost = false; running = true; mySlot = -1;
         ClientSession session=new ClientSession(socket,hostAddr,hostPort);
         clientSession=session;
@@ -886,6 +1105,9 @@ public class Net {
                             if (elapsed >= 0 && elapsed <= FRESH_NS) {
                                 lastRtt = (int)((elapsed + 500_000L)/1_000_000L);
                                 rttAtNs = receivedNs; haveRtt = true;
+                                int delay=f.length>3?parseInt(f[3]):-1;
+                                haveProcessing=delay>=0&&delay<=9999;
+                                lastProcessing=haveProcessing?delay:-1;processingAtNs=receivedNs;
                             }
                         }
                         break;
@@ -1013,7 +1235,7 @@ public class Net {
                 r.vx = c.length > 18 ? finiteFloat(c[18]) : 0f;
                 r.vy = c.length > 19 ? finiteFloat(c[19]) : 0f;
                 if (!r.alive) { r.vx = r.vy = 0; }
-                if (snap) { r.rx=r.x;r.ry=r.y;r.rangle=r.angle; }
+                if (snap) { r.rx=r.x;r.ry=r.y;r.rangle=r.angle; r.resetVisualPrediction=true; }
             }
         }
         for (int i = 0; i < Game.MAX_PLAYERS; i++) if (!seen[i]) game.robots[i] = null;
@@ -1139,7 +1361,7 @@ public class Net {
         appendFixed(sb,jy,2).append("|").append(p1?1:0).append("|").append(p2?1:0)
             .append("|").append(game.matchId == null ? "" : game.matchId)
             .append("|").append(p3?1:0).append("|").append(p4&&game.comboEnabled?1:0)
-            .append("|").append(++txInputSeq);
+            .append("|").append(++txInputSeq).append("|").append(game.round);
         send(socket,sb.toString(),hostAddr,hostPort);
     }
 
@@ -1174,9 +1396,14 @@ public class Net {
             send(socket, MAGIC + "|LEAVE|" + mySlot, hostAddr, hostPort);
         running = false;
         ClientSession old=clientSession;clientSession=null;
+        HostSession oldHost=hostSession;hostSession=null;
         if (socket != null) { socket.close(); socket = null; }
         if(old!=null) synchronized(old.inbox){old.inbox.clear();old.inbox.notifyAll();}
-        clientAddr.clear(); clientPort.clear(); clientSeen.clear();
+        if(oldHost!=null) synchronized(oldHost.controls){
+            oldHost.controls.clear();for(List<InputBatch> list:oldHost.inputs)list.clear();
+            oldHost.controls.notifyAll();
+        }
+        peers.clear(); clientAddr.clear(); clientPort.clear();
         enteredSlots.clear(); lastSetSeq.clear(); rxSeq = -1;
         resetMeasurements();
         mySlot = -1; hostAddr = null;

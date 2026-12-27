@@ -112,6 +112,7 @@ public class MainActivity extends Platform implements Net.Listener {
     @Override void resumeGame() {
         synchronized (stateLock) {
             backgrounded = false;
+            setLanLatencyMode(net!=null&&net.running&&!game.training);
             if (!trainPaused) audio.startMusic();
         }
         startLoop();
@@ -119,6 +120,7 @@ public class MainActivity extends Platform implements Net.Listener {
     @Override void pauseGame() {
         synchronized (stateLock) {
             backgrounded = true;
+            setLanLatencyMode(false);
             if (canPauseTraining()) setTrainingPaused(true);
             audio.pauseMusic();
         }
@@ -149,7 +151,7 @@ public class MainActivity extends Platform implements Net.Listener {
     }
     @Override void closeGame() {
         loopRunning = false;
-        synchronized (stateLock) { net.stop(); audio.release(); }
+        synchronized (stateLock) { setLanLatencyMode(false); net.stop(); audio.release(); }
     }
 
     @Override boolean back() {
@@ -244,6 +246,7 @@ public class MainActivity extends Platform implements Net.Listener {
 
     // ---------------- fluxo de telas ----------------
     private void resetGame() {
+        setLanLatencyMode(false);
         clearLocalControls();
         boolean wasPaused = trainPaused;
         trainPaused = false;
@@ -269,6 +272,7 @@ public class MainActivity extends Platform implements Net.Listener {
         me.deviceId = myId;
         if (!net.startHost()) { toast("Não consegui abrir a sala (porta ocupada?). Tente de novo."); return; }
         net.mySlot = 0;
+        setLanLatencyMode(!backgrounded);
         screen = Screen.LOBBY;
         setStatus("Sala criada! IP: " + Net.localIp() + " — aguardando jogadores na mesma Wi-Fi.");
     }
@@ -308,6 +312,7 @@ public class MainActivity extends Platform implements Net.Listener {
         resetGame();
         setStatus("Conectando em " + room.hostName + "...");
         if (!net.joinRoom(room, playerName, myType)) toast("Falha ao conectar. Confira a rede Wi-Fi.");
+        else setLanLatencyMode(!backgrounded);
     }
 
     private void startTraining() {
@@ -437,6 +442,7 @@ public class MainActivity extends Platform implements Net.Listener {
 
     @Override public void onJoinRejected(String reason) {
         ui.post(() -> { synchronized (stateLock) {
+            if(!net.isHost&&net.mySlot<0){net.stop();setLanLatencyMode(false);}
             toast(reason); if (screen != Screen.SCAN) screen = Screen.MENU;
         } });
     }
@@ -1015,7 +1021,7 @@ public class MainActivity extends Platform implements Net.Listener {
             // Compensação visual limitada: o cliente continua a receber
             // posições e velocidades autoritativas, sem simular dano/regras.
             if (!net.isHost && !game.training)
-                game.updateClientVisualPose(dt,net.stateAgeMs(),net.latencyMs(),net.mySlot,joyX,joyY);
+                game.updateClientVisualPose(dt,net.stateAgeMs(),net.latencyMs(),net.processingDelayMs(),net.mySlot,joyX,joyY);
             // Emissores contínuos, limitados por tempo e massa global de partículas.
             if(screen==Screen.GAME&&game.phase==Game.PH_FIGHT){
                 for(Game.Robot r:game.robots){
@@ -2458,12 +2464,26 @@ public class MainActivity extends Platform implements Net.Listener {
             textPaint.setColor(latency<0?0xFF9BA9B4:latency<=60?0xFF72E69C:latency<=120?0xFFFFD168:0xFFFF777C);
             String label=game.training?"LOCAL 0 ms":(net.isHost?"MAX ":"PING ")+(latency<0?"—":String.valueOf(latency))+" ms";
             c.drawText(fitText(label,metricWidth),metricX,h*.137f,textPaint);
-            if(!game.training&&!net.isHost&&net.mySlot>=0){
-                int age=net.stateAgeMs();
-                if(age>250 || age<0){
-                    textPaint.setTextSize(h*.019f);textPaint.setColor(0xFFFF777C);
-                    String warning=age<0?"SEM ESTADO":"ESTADO "+age+" ms";
-                    c.drawText(fitText(warning,metricWidth),metricX,h*.157f,textPaint);
+            if(!game.training){
+                // PING = rede/eco rápido. HOST = tempo em fila até o comando
+                // ser aplicado à simulação, medido separadamente no anfitrião.
+                int hostDelay=net.processingDelayMs();
+                textPaint.setTextSize(h*.019f);
+                textPaint.setColor(hostDelay<0?0xFF9BA9B4:hostDelay<=18?0xFF72E69C:hostDelay<=40?0xFFFFD168:0xFFFF777C);
+                String hostDelayText="HOST "+(hostDelay<0?"—":("+"+hostDelay))+" ms";
+                c.drawText(fitText(hostDelayText,metricWidth),metricX,h*.157f,textPaint);
+                float line=.178f;
+                if(!net.isHost&&net.mySlot>=0){
+                    int age=net.stateAgeMs();
+                    if(age>200||age<0){
+                        textPaint.setColor(0xFFFF777C);
+                        c.drawText(fitText(age<0?"SEM ESTADO":"ESTADO "+age+" ms",metricWidth),metricX,h*line,textPaint);
+                        line+=.020f;
+                    }
+                }
+                if(lanLatencyModeRequested()){
+                    textPaint.setColor(0xFF76D9E3);
+                    c.drawText("WI-FI LL ✓",metricX,h*line,textPaint);
                 }
             }
             Game.Robot me = (net.mySlot >= 0 && net.mySlot < 4) ? game.robots[net.mySlot] : null;
