@@ -10,10 +10,8 @@ import java.nio.FloatBuffer;
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
-/** A minimal on-device GPU renderer: indexed game simulation stays intact.
- *  One uploaded static mesh for the stadium; reusable meshes and depth testing
- *  for moving 3-D objects. No texture loads, shadow map, or heap allocations
- *  in the render loop. The normal Canvas HUD is composed above the surface.
+/** GLES2 mobile renderer with procedural PBR-style lighting and bounded postprocessing.
+ * The simulation and Canvas HUD are unchanged. Graphics fall back gracefully.
  */
 final class ArenaGL extends GLSurfaceView {
     private final Engine engine = new Engine();
@@ -30,29 +28,6 @@ final class ArenaGL extends GLSurfaceView {
         requestRender();
         return engine.ready;
     }
-    private static final String VERTEX =
-        "attribute vec3 aPosition; attribute vec3 aNormal; attribute vec3 aColor;\n"+
-        "uniform vec4 uCamera; uniform vec2 uResolution; uniform vec3 uOffset;\n"+
-        "uniform vec2 uRotation; uniform vec2 uPitch; uniform vec3 uScale; uniform vec4 uTint;\n"+
-        "varying vec4 vColor;\n"+
-        "void main(){ vec3 v=aPosition*uScale; float c=uRotation.x; float s=uRotation.y;\n"+
-        "float cp=uPitch.x; float sp=uPitch.y; v=vec3(cp*v.x-sp*v.y,sp*v.x+cp*v.y,v.z);\n"+
-        "vec3 pn=vec3(cp*aNormal.x-sp*aNormal.y,sp*aNormal.x+cp*aNormal.y,aNormal.z);\n"+
-        "vec3 p=vec3(c*v.x-s*v.z,v.y,s*v.x+c*v.z)+uOffset;\n"+
-        "vec3 n=normalize(vec3(c*pn.x-s*pn.z,pn.y,s*pn.x+c*pn.z));\n"+
-        "vec3 light=normalize(vec3(-0.50,1.0,-0.65));\n"+
-        "float diffuse=max(0.0,dot(n,light)); float ambient=0.42;\n"+
-        "float spec=pow(max(0.0,dot(n,normalize(light+vec3(0.0,1.0,0.45)))),16.0)*0.11;\n"+
-        "vec3 base=aColor*uTint.rgb; vec3 col=base*(ambient+0.63*diffuse)+spec*step(0.06,dot(base,vec3(0.33)));\n"+
-        "vColor=vec4(clamp(col,0.0,1.0),uTint.a);\n"+
-        // Oblique orthographic view keeps the ground plane aligned with the simulation/HUD.
-        "vec2 world=vec2(p.x+p.y*0.20,p.z-p.y*0.48);\n"+
-        "vec2 screen=world*uCamera.x+uCamera.yz;\n"+
-        "vec2 clip=screen/uResolution*2.0-1.0;\n"+
-        "gl_Position=vec4(clip.x,-clip.y,clamp(-(p.y+p.z*0.48-p.x*0.20)/1500.0,-0.98,0.98),1.0); }";
-    private static final String FRAGMENT =
-        "precision mediump float; varying vec4 vColor; void main(){gl_FragColor=vColor;}";
-
     private static class Mesh {
         final int vbo, count;
         Mesh(float[] data) {
@@ -65,23 +40,93 @@ final class ArenaGL extends GLSurfaceView {
             GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER,data.length*4,b,GLES20.GL_STATIC_DRAW);
         }
     }
+    /** Small linear HDR-like target using normalized 8-bit storage (range 0..4).
+     * No half-float extensions, so it also works on older ES2 devices. */
+    private static final class Target {
+        final int w,h,tex,fbo,depth;
+        Target(int w,int h,boolean depthNeeded){
+            this.w=w;this.h=h;
+            int[] id=new int[1];
+            GLES20.glGenTextures(1,id,0);tex=id[0];
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,tex);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_MIN_FILTER,GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_MAG_FILTER,GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_WRAP_S,GLES20.GL_CLAMP_TO_EDGE);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_WRAP_T,GLES20.GL_CLAMP_TO_EDGE);
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D,0,GLES20.GL_RGBA,w,h,0,GLES20.GL_RGBA,GLES20.GL_UNSIGNED_BYTE,null);
+            GLES20.glGenFramebuffers(1,id,0);fbo=id[0];
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,fbo);
+            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER,GLES20.GL_COLOR_ATTACHMENT0,GLES20.GL_TEXTURE_2D,tex,0);
+            if(depthNeeded){
+                GLES20.glGenRenderbuffers(1,id,0);depth=id[0];
+                GLES20.glBindRenderbuffer(GLES20.GL_RENDERBUFFER,depth);
+                GLES20.glRenderbufferStorage(GLES20.GL_RENDERBUFFER,GLES20.GL_DEPTH_COMPONENT16,w,h);
+                GLES20.glFramebufferRenderbuffer(GLES20.GL_FRAMEBUFFER,GLES20.GL_DEPTH_ATTACHMENT,GLES20.GL_RENDERBUFFER,depth);
+            }else depth=0;
+            int status=GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER);
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,0);
+            if(status!=GLES20.GL_FRAMEBUFFER_COMPLETE){dispose();throw new IllegalStateException("Framebuffer "+status);}
+        }
+        void bind(){GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,fbo);GLES20.glViewport(0,0,w,h);}
+        void dispose(){
+            int[] id={tex};GLES20.glDeleteTextures(1,id,0);
+            id[0]=fbo;GLES20.glDeleteFramebuffers(1,id,0);
+            if(depth!=0){id[0]=depth;GLES20.glDeleteRenderbuffers(1,id,0);}
+        }
+    }
+
+    private static final class Post {
+        final int program,quad,scene,bloom,texel,motion,aspect;
+        Post(String fragment){
+            program=Engine.link(ArenaLighting.QUAD,fragment);
+            quad=GLES20.glGetAttribLocation(program,"aQuad");
+            scene=GLES20.glGetUniformLocation(program,"uScene");
+            bloom=GLES20.glGetUniformLocation(program,"uBloom");
+            texel=GLES20.glGetUniformLocation(program,"uTexel");
+            motion=GLES20.glGetUniformLocation(program,"uMotion[0]");
+            aspect=GLES20.glGetUniformLocation(program,"uAspect");
+        }
+    }
+
     static final class Engine implements Renderer {
         volatile ArenaScene scene;
         volatile boolean ready=false;
         private int program;
-        private int pos,norm,color,camera,resolution,offset,rotation,pitch,scales,tint;
+        private int pos,norm,color,camera,resolution,offset,rotation,pitch,scales,tint,mode,encoded,surfaceMap,mirror,reflection,reflectEnabled,viewportInv;
+        private int materialTexture,quadVbo;
+        private Target sceneTarget,bloomA,bloomB,reflectionTarget;
+        private Post bright,blur,composite;
+        private boolean postAvailable;
+        private final float[] motion=new float[16],lastX=new float[4],lastZ=new float[4];
+        private final boolean[] seen=new boolean[4],present=new boolean[4];
+        private long priorFrame;
+        private int qualityTier,slowFrames,fastFrames;
+        private static final int[] MAX_SIDE={1280,1024,768,640};
         private Mesh stadium,shadow,projectile;
         private final Mesh[][] robots=new Mesh[4][4],wreck=new Mesh[4][4];
         private final Mesh[] obstacles=new Mesh[4],hammers=new Mesh[4],mines=new Mesh[4],pickups=new Mesh[2];
         private int surfaceW=1,surfaceH=1;
         private boolean failed;
         @Override public void onSurfaceCreated(GL10 unused,EGLConfig config) {
-            ready=false;failed=false;
+            ready=false;failed=false;postAvailable=false;
+            sceneTarget=bloomA=bloomB=reflectionTarget=null;priorFrame=0;qualityTier=0;slowFrames=fastFrames=0;
+            java.util.Arrays.fill(seen,false);
             try {
-                program=link(VERTEX,FRAGMENT);
+                program=link(ArenaLighting.VERTEX,ArenaLighting.FRAGMENT);
                 pos=GLES20.glGetAttribLocation(program,"aPosition");norm=GLES20.glGetAttribLocation(program,"aNormal");
                 color=GLES20.glGetAttribLocation(program,"aColor");
                 camera=u("uCamera");resolution=u("uResolution");offset=u("uOffset");rotation=u("uRotation");pitch=u("uPitch");scales=u("uScale");tint=u("uTint");
+                mode=u("uMode");encoded=u("uEncoded");surfaceMap=u("uSurface");mirror=u("uMirror");reflection=u("uReflection");reflectEnabled=u("uReflectEnabled");viewportInv=u("uViewportInv");
+                materialTexture=createSurfaceMap();
+                try {
+                    bright=new Post(ArenaLighting.BRIGHT);blur=new Post(ArenaLighting.BLUR);composite=new Post(ArenaLighting.COMPOSITE);
+                    int[] id=new int[1];GLES20.glGenBuffers(1,id,0);quadVbo=id[0];
+                    FloatBuffer q=ByteBuffer.allocateDirect(8*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+                    q.put(new float[]{-1,-1,1,-1,-1,1,1,1}).position(0);
+                    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,quadVbo);
+                    GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER,32,q,GLES20.GL_STATIC_DRAW);
+                    postAvailable=true;
+                }catch(Throwable postError){ Log.w("SMASH-3D","Pós-processamento indisponível; iluminação direta",postError);for(int e=0;e<8&&GLES20.glGetError()!=GLES20.GL_NO_ERROR;e++){} }
                 stadium=new Mesh(ArenaModels.arena());shadow=new Mesh(disk());
                 projectile=new Mesh(ArenaModels.projectile());
                 for(int i=0;i<2;i++) pickups[i]=new Mesh(ArenaModels.powerup(i));
@@ -104,25 +149,167 @@ final class ArenaGL extends GLSurfaceView {
         @Override public void onSurfaceChanged(GL10 unused,int w,int h) {
             surfaceW=Math.max(1,w);surfaceH=Math.max(1,h);
             GLES20.glViewport(0,0,surfaceW,surfaceH);
+            if(postAvailable) resizeTargets();
+        }
+        private int createSurfaceMap(){
+            int[] id=new int[1];GLES20.glGenTextures(1,id,0);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,id[0]);
+            byte[] bytes=ArenaLighting.surfaceMap();
+            ByteBuffer data=ByteBuffer.allocateDirect(bytes.length);data.put(bytes).position(0);
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D,0,GLES20.GL_RGBA,ArenaLighting.MAP_SIZE,ArenaLighting.MAP_SIZE,0,GLES20.GL_RGBA,GLES20.GL_UNSIGNED_BYTE,data);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_MIN_FILTER,GLES20.GL_LINEAR_MIPMAP_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_MAG_FILTER,GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_WRAP_S,GLES20.GL_REPEAT);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_WRAP_T,GLES20.GL_REPEAT);
+            GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
+            return id[0];
+        }
+        private void releaseTargets(){
+            if(sceneTarget!=null)sceneTarget.dispose();
+            if(bloomA!=null)bloomA.dispose();
+            if(bloomB!=null)bloomB.dispose();
+            if(reflectionTarget!=null)reflectionTarget.dispose();
+            sceneTarget=bloomA=bloomB=reflectionTarget=null;
+        }
+        private void resizeTargets(){
+            releaseTargets();
+            float k=Math.min(1f,(float)MAX_SIDE[qualityTier]/Math.max(surfaceW,surfaceH));
+            int w=Math.max(1,Math.round(surfaceW*k)),h=Math.max(1,Math.round(surfaceH*k));
+            try {
+                sceneTarget=new Target(w,h,true);
+                bloomA=new Target(Math.max(1,w/4),Math.max(1,h/4),false);
+                bloomB=new Target(bloomA.w,bloomA.h,false);
+                // Planar reflections are low resolution intentionally: brushed steel is rough.
+                reflectionTarget=new Target(Math.max(1,w/3),Math.max(1,h/3),true);
+            }catch(Throwable err){
+                releaseTargets();postAvailable=false;
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,0);
+                GLES20.glViewport(0,0,surfaceW,surfaceH);
+                Log.w("SMASH-3D","Sem memória para pós-processamento; iluminação direta",err);
+                for(int e=0;e<8&&GLES20.glGetError()!=GLES20.GL_NO_ERROR;e++){}
+            }
+        }
+        private void adjustQuality(){
+            long now=System.nanoTime();
+            if(priorFrame!=0){
+                double ms=(now-priorFrame)*1e-6;
+                if(ms>24&&ms<500){slowFrames++;fastFrames=0;}
+                else if(ms<18.5){fastFrames++;slowFrames=Math.max(0,slowFrames-1);}
+                else {slowFrames=Math.max(0,slowFrames-1);fastFrames=0;}
+                if(slowFrames>75&&qualityTier<MAX_SIDE.length-1){qualityTier++;slowFrames=fastFrames=0;resizeTargets();}
+                else if(fastFrames>300&&qualityTier>0){qualityTier--;slowFrames=fastFrames=0;resizeTargets();}
+            }
+            priorFrame=now;
+        }
+        private void trackMotion(ArenaScene f){
+            java.util.Arrays.fill(present,false);
+            java.util.Arrays.fill(motion,0f);
+            for(int i=0;i<f.robots.length;i+=9){
+                int slot=(int)f.robots[i+4];if(slot<0||slot>3)continue;
+                float x=f.robots[i],z=f.robots[i+1];int m=slot*4;
+                present[slot]=true;
+                motion[m]=(x*f.scale+f.offsetX)/f.width;
+                motion[m+1]=1-(z*f.scale+f.offsetY-18*f.scale)/f.height;
+                if(seen[slot]){
+                    float dx=x-lastX[slot],dz=z-lastZ[slot];
+                    // Never smear the teleport or a respawn across the whole arena.
+                    if(dx*dx+dz*dz<75*75){
+                        motion[m+2]=Math.max(-.021f,Math.min(.021f,dx*f.scale/f.width*2.4f));
+                        motion[m+3]=Math.max(-.036f,Math.min(.036f,-dz*f.scale/f.height*2.4f));
+                    }
+                }
+                lastX[slot]=x;lastZ[slot]=z;
+            }
+            System.arraycopy(present,0,seen,0,4);
+        }
+        private void quad(Post p,int source,int second,float sx,float sy,ArenaScene f){
+            GLES20.glUseProgram(p.program);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,source);GLES20.glUniform1i(p.scene,0);
+            if(p.bloom>=0){GLES20.glActiveTexture(GLES20.GL_TEXTURE1);GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,second);GLES20.glUniform1i(p.bloom,1);}
+            if(p.texel>=0)GLES20.glUniform2f(p.texel,sx,sy);
+            if(p.motion>=0)GLES20.glUniform4fv(p.motion,4,motion,0);
+            if(p.aspect>=0)GLES20.glUniform2f(p.aspect,(float)f.width/f.height,1f);
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,quadVbo);
+            GLES20.glEnableVertexAttribArray(p.quad);GLES20.glVertexAttribPointer(p.quad,2,GLES20.GL_FLOAT,false,8,0);
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP,0,4);GLES20.glDisableVertexAttribArray(p.quad);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        }
+        private void drawReflections(ArenaScene f){
+            reflectionTarget.bind();
+            GLES20.glClearColor(0,0,0,0);
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT|GLES20.GL_DEPTH_BUFFER_BIT);
+            GLES20.glEnable(GLES20.GL_DEPTH_TEST);GLES20.glDepthMask(true);GLES20.glDisable(GLES20.GL_BLEND);
+            GLES20.glUseProgram(program);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,materialTexture);
+            GLES20.glUniform1i(surfaceMap,0);GLES20.glUniform1f(encoded,1f);GLES20.glUniform1f(mode,1);
+            GLES20.glUniform1f(mirror,-1f);GLES20.glUniform1f(reflectEnabled,0f);
+            // Do not leave the reflection target bound for sampling while rendering it.
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1);GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,0);
+            GLES20.glUniform1i(reflection,1);GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            GLES20.glUniform4f(camera,f.scale,f.offsetX,f.offsetY,0);GLES20.glUniform2f(resolution,f.width,f.height);
+            GLES20.glEnableVertexAttribArray(pos);GLES20.glEnableVertexAttribArray(norm);GLES20.glEnableVertexAttribArray(color);
+            for(int i=0;i<f.obstacles.length;i+=4){
+                int type=(int)f.obstacles[i+2];
+                draw(obstacles[type],f.obstacles[i],f.obstacles[i+1],0,type==2?f.time*3.665f:0,1,1,1,1,1,1,1);
+            }
+            for(int i=0;i<f.robots.length;i+=9){
+                int type=(int)f.robots[i+3],slot=(int)f.robots[i+4];
+                float x=f.robots[i],z=f.robots[i+1],ang=f.robots[i+2];
+                draw(robots[type][slot],x,z,0,ang,1,1,1,1,1,1,1);
+                if(type==1)drawPitched(hammers[slot],x,z,48,ang,Game.hammerPitch(f.robots[i+8]),1,1,1,1,1,1,1);
+            }
+            GLES20.glDisableVertexAttribArray(pos);GLES20.glDisableVertexAttribArray(norm);GLES20.glDisableVertexAttribArray(color);
+        }
+        private void finishPost(ArenaScene f){
+            GLES20.glDisable(GLES20.GL_DEPTH_TEST);GLES20.glDisable(GLES20.GL_BLEND);
+            bloomA.bind();quad(bright,sceneTarget.tex,0,1f/sceneTarget.w,1f/sceneTarget.h,f);
+            bloomB.bind();quad(blur,bloomA.tex,0,1f/bloomA.w,0,f);
+            bloomA.bind();quad(blur,bloomB.tex,0,0,1f/bloomB.h,f);
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,0);GLES20.glViewport(0,0,surfaceW,surfaceH);
+            quad(composite,sceneTarget.tex,bloomA.tex,0,0,f);
+            GLES20.glEnable(GLES20.GL_DEPTH_TEST);
         }
         @Override public void onDrawFrame(GL10 unused) {
-            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT|GLES20.GL_DEPTH_BUFFER_BIT);
-            ArenaScene f=scene;if(!ready||failed||f==null)return;
+            ArenaScene f=scene;
+            if(!ready||failed||f==null){GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT|GLES20.GL_DEPTH_BUFFER_BIT);return;}
             try {
+                if(postAvailable)adjustQuality();
+                boolean post=postAvailable&&sceneTarget!=null;
+                trackMotion(f);
+                if(post && reflectionTarget!=null) drawReflections(f);
+                if(post)sceneTarget.bind();else{GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,0);GLES20.glViewport(0,0,surfaceW,surfaceH);}
+                GLES20.glClearColor(post?.0025f:.045f,post?.004f:.065f,post?.007f:.095f,1f);
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT|GLES20.GL_DEPTH_BUFFER_BIT);
                 GLES20.glUseProgram(program);
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0);GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,materialTexture);
+                GLES20.glUniform1i(surfaceMap,0);GLES20.glUniform1f(encoded,post?1f:0f);GLES20.glUniform1f(mode,0);
+                GLES20.glUniform1f(mirror,1f);
+                GLES20.glUniform1f(reflectEnabled,post&&reflectionTarget!=null?1f:0f);
+                if(post&&reflectionTarget!=null){
+                    GLES20.glActiveTexture(GLES20.GL_TEXTURE1);GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,reflectionTarget.tex);
+                    GLES20.glUniform1i(reflection,1);GLES20.glUniform2f(viewportInv,1f/sceneTarget.w,1f/sceneTarget.h);
+                    GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+                }
                 // Canvas and GL surfaces normally have the same dimensions. Normalize to the Canvas size
                 // even when the GPU surface is temporarily resized by the Android window manager.
                 GLES20.glUniform4f(camera,f.scale,f.offsetX,f.offsetY,0);
                 GLES20.glUniform2f(resolution,f.width,f.height);
                 GLES20.glEnableVertexAttribArray(pos);GLES20.glEnableVertexAttribArray(norm);GLES20.glEnableVertexAttribArray(color);
                 draw(stadium,0,0,0,0,1,1,1,1,1,1,1);
-                // inexpensive contact shadows below the objects, no shadow map.
+                GLES20.glUniform1f(reflectEnabled,0f);
+                // Directional area-light penumbra + tight ambient contact shadows.
+                GLES20.glUniform1f(mode,2);
                 GLES20.glEnable(GLES20.GL_BLEND);GLES20.glDepthMask(false);
-                for(int i=0;i<f.robots.length;i+=9)
-                    draw(shadow,f.robots[i],f.robots[i+1],0.8f,0,64,1,50,0,0,0,.42f);
-                for(int i=0;i<f.obstacles.length;i+=4)
-                    draw(shadow,f.obstacles[i],f.obstacles[i+1],0.8f,0,82,1,65,0,0,0,.22f);
+                for(int i=0;i<f.robots.length;i+=9){
+                    draw(shadow,f.robots[i]+38,f.robots[i+1]+26,1.05f,.58f,108,1,57,0,0,0,.58f);
+                    draw(shadow,f.robots[i],f.robots[i+1],1.1f,0,69,1,57,0,0,0,.78f);
+                }
+                for(int i=0;i<f.obstacles.length;i+=4){
+                    draw(shadow,f.obstacles[i]+31,f.obstacles[i+1]+21,1.05f,.58f,119,1,73,0,0,0,.42f);
+                    draw(shadow,f.obstacles[i],f.obstacles[i+1],1.1f,0,92,1,78,0,0,0,.56f);
+                }
                 GLES20.glDepthMask(true);GLES20.glDisable(GLES20.GL_BLEND);
+                GLES20.glUniform1f(mode,1);
                 for(int i=0;i<f.obstacles.length;i+=4){
                     int type=(int)f.obstacles[i+2];float a=type==2?f.time*3.665f:0;
                     float hot=type==3&&f.obstacles[i+3]>0?1.32f:1f;
@@ -157,6 +344,17 @@ final class ArenaGL extends GLSurfaceView {
                 for(int i=0;i<f.shots.length;i+=4)
                     draw(projectile,f.shots[i],f.shots[i+1],12,f.shots[i+2],1,1,1,1,1,1,1);
                 GLES20.glDisableVertexAttribArray(pos);GLES20.glDisableVertexAttribArray(norm);GLES20.glDisableVertexAttribArray(color);
+                if(post)try{finishPost(f);}catch(RuntimeException postError){
+                    Log.w("SMASH-3D","Falha no pós-processamento; iluminação direta",postError);
+                    releaseTargets();postAvailable=false;
+                    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,0);GLES20.glViewport(0,0,surfaceW,surfaceH);
+                    GLES20.glEnable(GLES20.GL_DEPTH_TEST);GLES20.glDepthMask(true);
+                    for(int e=0;e<8&&GLES20.glGetError()!=GLES20.GL_NO_ERROR;e++){}
+                }
+                if(GLES20.glGetError()!=GLES20.GL_NO_ERROR){
+                    if(post){releaseTargets();postAvailable=false;GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,0);GLES20.glViewport(0,0,surfaceW,surfaceH);}
+                    else throw new IllegalStateException("Falha de desenho GLES2");
+                }
             } catch(Throwable err) { ready=false;failed=true;Log.e("SMASH-3D","Falha ao renderizar",err); }
         }
         private void draw(Mesh m,float x,float z,float y,float angle,float sx,float sy,float sz,
