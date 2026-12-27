@@ -62,7 +62,7 @@ public class LanRegression extends Regression {
                 a.obstacles.clear();
                 a.robots[0].hammerAge=.263f;
                 a.robots[1].pickupShield=12.5f;
-                a.robots[1].cd3=9f; a.robots[1].cd4=23f;
+                a.robots[1].cd3=9f;
                 a.robots[1].pickupShieldTime=4.125f;
                 a.powerups.add(new Game.Powerup(Game.Powerup.HEALTH,850,510,3.421f));
                 Game.Obstacle pad = new Game.Obstacle(Game.Obstacle.FIRE,700,400);
@@ -78,20 +78,23 @@ public class LanRegression extends Regression {
                 && Math.abs(b.robots[1].pickupShieldTime-4.125f)<.001f,"power-up e escudo sincronizados");
             synchronized(lock){a.powerups.clear();a.robots[1].pickupShield=0;a.robots[1].pickupShieldTime=0;host.broadcastState();}
             await(() -> b.powerups.isEmpty() && b.robots[1].pickupShield==0,"coleta/expiração sincronizada");
-            synchronized (lock) { guest.sendInput(1,0,true,false,true,true); }
-            await(() -> host.allClientsEntered() && a.robots[1].jx==1 && a.robots[1].wantP1 && a.robots[1].wantP3 && b.robots[1].cd3==9 && a.robots[1].wantP4 && b.robots[1].cd4==23,"controle e superpoder");
-            synchronized(lock){
-                a.phase=Game.PH_FIGHT;
-                Game.Robot r=a.robots[1];r.wantP1=r.wantP2=r.wantP3=false;r.cd1=0;r.cd2=2;r.cd3=5;r.cd4=0;
-                r.stunTime=0;
-                a.update(.1f);
-                host.broadcastState();
+            synchronized (lock) { guest.sendInput(1,0,true,false,true); }
+            await(() -> host.allClientsEntered() && a.robots[1].jx==1 && !a.robots[1].wantP1 && !a.robots[1].wantP3 && b.robots[1].cd3==9,"direcional na contagem sem enfileirar poderes");
+            synchronized(lock) {
+                Game.Robot r=a.robots[1];r.x=r.rx=800;r.y=r.ry=450;r.vx=r.vy=0;
+                a.phaseTimer=.08f;
+                a.update(.04f);
+                CountdownRegression.check(r.x==800&&r.y==450&&a.phase==Game.PH_COUNTDOWN,"LAN imóvel durante contagem");
+                a.update(.05f);
+                CountdownRegression.check(r.x==800&&r.y==450&&a.phase==Game.PH_FIGHT,"LAN imóvel até terminar contagem");
+                a.update(.02f);
+                CountdownRegression.check(r.x>800&&r.vx>0,"LAN anda no primeiro tick sem novo pacote");
+                guest.sendInput(0,0,true,false,true);
             }
-            await(()->b.robots[1].cd4==Game.COMBO_CD && b.robots[1].cd1==0
-                    && Math.abs(b.robots[1].cd2-1.9f)<.011 && Math.abs(b.robots[1].cd3-4.9f)<.011,
-                    "combo preserva recargas no cliente");
+            await(() -> a.robots[1].wantP1 && a.robots[1].wantP3,"poderes liberados na luta");
             synchronized (lock) {
-                if(a.round==1){a.phase=Game.PH_COUNTDOWN;a.phaseTimer=3.6f;}
+                a.robots[1].wantP1=a.robots[1].wantP3=false;
+                a.phase=Game.PH_COUNTDOWN;a.phaseTimer=3.6f;
                 finishRound(a, 1);
                 finishRound(a, 1);
                 host.broadcastState();

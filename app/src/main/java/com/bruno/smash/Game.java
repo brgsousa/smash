@@ -6,8 +6,8 @@ import java.util.Random;
 
 /** Simulação autoritativa do S.M.A.S.H. (roda no host; no treino, no próprio aparelho). */
 public class Game {
-    public static final String VERSION = "2.9";
-    public static final int VERSION_CODE = 20;
+    public static final String VERSION = "3.0";
+    public static final int VERSION_CODE = 21;
     public static final float ARENA_W = 1600f, ARENA_H = 1000f, WALL = 52f;
     public static final int MAX_PLAYERS = 4;
 
@@ -28,7 +28,6 @@ public class Game {
     public static final String[][] POWER_NAMES = {
         {"SERRA", "TURBO", "VÓRTICE"}, {"MARTELO", "ONDA", "FORTALEZA"}, {"MÍSSIL", "MINA", "SALTO"}, {"ARCO", "EMP", "DRENO"}};
     public static final String[] SUPER_DESC = {"Atrai inimigos", "Blindagem reforçada", "Salto instantâneo", "Rouba energia"};
-    public static final float COMBO_CD = 26f;
     public static final float[] CD3 = {13f, 14f, 11f, 14f};
     public static final float VORTEX_RADIUS=320f, DRAIN_RADIUS=285f, BLINK_RANGE=300f, FORTRESS_SECONDS=3.5f;
     public static final float ARC_RADIUS = 330f, CHAIN_RADIUS = 260f, EMP_RADIUS = 270f;
@@ -60,7 +59,7 @@ public class Game {
         EV_WAVE = 6, EV_MISSILE = 7, EV_MINE = 8, EV_TESLA = 9, EV_EMP = 10, EV_DAMAGE = 11,
         EV_COUNT = 12, EV_GO = 13, EV_VICTORY = 14, EV_MINE_BOOM = 15,
         EV_PICKUP_HEALTH = 16, EV_PICKUP_SHIELD = 17,
-        EV_VORTEX=18, EV_FORTRESS=19, EV_BLINK=20, EV_DRAIN=21, EV_COMBO=22;
+        EV_VORTEX=18, EV_FORTRESS=19, EV_BLINK=20, EV_DRAIN=21;
 
     public static class Player {
         public int slot; public String name = "?"; public int type = 0;
@@ -78,14 +77,13 @@ public class Game {
         public float rx, ry, rangle;              // posicao renderizada (interpolada no cliente)
         public float hp, maxHp;
         public boolean alive = true;
-        public float cd1, cd2, cd3, cd4;                    // segundos restantes
+        public float cd1, cd2, cd3;                    // segundos restantes
         public float sawTime, shieldTime, stunTime, hitFlash;
         // Escudo coletável independente da habilidade de Tesla: reserva finita e prazo.
         public float pickupShield, pickupShieldTime;
         public float hammerAge = -1f; // estado autoritativo da animação
         public float jx, jy;                      // input atual
-        public boolean wantP1, wantP2, wantP3, wantP4;
-        boolean comboWave, queuedHammer, queuedComboWave;
+        public boolean wantP1, wantP2, wantP3;
         public float aiThink, aiTx, aiTy;
         public float radius() { return 46f; }
     }
@@ -384,9 +382,6 @@ public class Game {
         setInput(slot,jx,jy,p1,p2,false);
     }
     public void setInput(int slot, float jx, float jy, boolean p1, boolean p2, boolean p3) {
-        setInput(slot,jx,jy,p1,p2,p3,false);
-    }
-    public void setInput(int slot, float jx, float jy, boolean p1, boolean p2, boolean p3, boolean p4) {
         if (slot < 0 || slot >= MAX_PLAYERS || robots[slot] == null) return;
         Robot r = robots[slot];
         if (Float.isNaN(jx) || Float.isInfinite(jx)) jx = 0;
@@ -394,10 +389,13 @@ public class Game {
         float m = (float) Math.hypot(jx, jy);
         if (m > 1f) { jx /= m; jy /= m; }
         r.jx = jx; r.jy = jy;
-        if (p1) r.wantP1 = true;
-        if (p2) r.wantP2 = true;
-        if (p3) r.wantP3 = true;
-        if (p4) r.wantP4 = true;
+        // O direcional pode ser preparado durante a contagem; poderes não
+        // ficam enfileirados para disparar automaticamente na largada.
+        if (phase == PH_FIGHT) {
+            if (p1) r.wantP1 = true;
+            if (p2) r.wantP2 = true;
+            if (p3) r.wantP3 = true;
+        }
     }
 
     private void emit(int code, float x, float y, float amount, int slot) {
@@ -448,7 +446,6 @@ public class Game {
             if (r.cd1 > 0) r.cd1 -= dt;
             if (r.cd2 > 0) r.cd2 -= dt;
             if (r.cd3 > 0) r.cd3 = Math.max(0,r.cd3-dt);
-            if (r.cd4 > 0) r.cd4 = Math.max(0,r.cd4-dt);
             if (r.sawTime > 0) r.sawTime -= dt;
             if (r.shieldTime > 0) r.shieldTime -= dt;
             if (r.pickupShieldTime > 0) {
@@ -457,7 +454,6 @@ public class Game {
             }
             if (r.stunTime > 0) r.stunTime -= dt;
             if (r.hitFlash > 0) r.hitFlash -= dt;
-            if (r.wantP4) { r.wantP4 = false; if (useCombo(r)) r.wantP1=r.wantP2=r.wantP3=false; }
             if (r.wantP1) { r.wantP1 = false; usePower(r, 1); }
             if (r.wantP2) { r.wantP2 = false; usePower(r, 2); }
             if (r.wantP3) { r.wantP3 = false; useSuper(r); }
@@ -712,7 +708,7 @@ public class Game {
             if (r == null || !r.alive || r.hammerAge < 0) continue;
             float before = r.hammerAge;
             if (before < HAMMER_IMPACT && r.stunTime > 0) {
-                r.hammerAge = -1; r.comboWave=r.queuedHammer=r.queuedComboWave=false; continue;
+                r.hammerAge = -1; continue;
             }
             r.hammerAge += dt;
             if (before < HAMMER_IMPACT && r.hammerAge >= HAMMER_IMPACT) {
@@ -728,29 +724,9 @@ public class Game {
                     o.vx += dx*390f/TYPE_MASS[o.type]; o.vy += dy*390f/TYPE_MASS[o.type];
                     emit(EV_DAMAGE,o.x,o.y-50,hp-o.hp,o.slot);
                 }
-                if(r.comboWave) { r.comboWave=false; hammerWave(r); }
             }
-            if (r.hammerAge >= HAMMER_DURATION) {
-                r.hammerAge = -1;
-                if (r.queuedHammer) {
-                    boolean wave = r.queuedComboWave;
-                    r.queuedHammer=r.queuedComboWave=false;
-                    if (r.stunTime<=0) startHammer(r,wave);
-                }
-            }
+            if (r.hammerAge >= HAMMER_DURATION) r.hammerAge = -1;
         }
-    }
-
-    private void startHammer(Robot r, boolean wave) {
-        if (r.hammerAge>=0) {
-            // Não cancela a martelada em andamento quando o outro botão é usado.
-            r.queuedHammer=true;
-            r.queuedComboWave |= wave;
-            return;
-        }
-        r.hammerAge=0;
-        r.comboWave=wave;
-        r.vx*=.42f; r.vy*=.42f;
     }
 
     private void sawDamage(float dt) {
@@ -813,9 +789,22 @@ public class Game {
             case 1: // MARTELO
                 if (which == 1) {
                     r.cd1 = CD1[1];
-                    startHammer(r,false);
+                    r.hammerAge = 0f;
+                    // Compromete a direção do golpe durante a preparação.
+                    r.vx *= .42f; r.vy *= .42f;
                 } else {
-                    r.cd2 = CD2[1]; hammerWave(r);
+                    r.cd2 = CD2[1]; emit(EV_WAVE, r.x, r.y, 0, r.slot);
+                    for (Robot o : robots) {
+                        if (o == null || !o.alive || o == r) continue;
+                        float d = (float) Math.hypot(o.x - r.x, o.y - r.y);
+                        if (d < 300f) {
+                            float dmg = 11f * (1f - d / 420f);
+                            dmg = damageShown(o, dmg, r.slot);
+                            float nx = (o.x - r.x) / Math.max(1, d), ny = (o.y - r.y) / Math.max(1, d);
+                            o.vx += nx * 680f / TYPE_MASS[o.type]; o.vy += ny * 680f / TYPE_MASS[o.type];
+                            emit(EV_DAMAGE, o.x, o.y - 50, dmg, o.slot);
+                        }
+                    }
                 }
                 break;
             case 2: // LANCADOR
@@ -876,45 +865,6 @@ public class Game {
                 }
                 break;
         }
-    }
-
-    private void hammerWave(Robot r) {
-        emit(EV_WAVE, r.x, r.y, 0, r.slot);
-        for (Robot o : robots) {
-            if (o == null || !o.alive || o == r) continue;
-            float d = (float) Math.hypot(o.x - r.x, o.y - r.y);
-            if (d < 300f) {
-                float dmg = 11f * (1f - d / 420f);
-                dmg = damageShown(o, dmg, r.slot);
-                float nx = (o.x - r.x) / Math.max(1, d), ny = (o.y - r.y) / Math.max(1, d);
-                o.vx += nx * 680f / TYPE_MASS[o.type]; o.vy += ny * 680f / TYPE_MASS[o.type];
-                emit(EV_DAMAGE, o.x, o.y - 50, dmg, o.slot);
-            }
-        }
-    }
-
-    /** Um acionamento, três habilidades. Apenas a recarga do COMBO é alterada.
-     *  Mantém as restrições físicas (alvo, destino livre e limite de minas).
-     *  A onda do martelo sai no impacto, para não afastar o alvo antes do golpe. */
-    private boolean useCombo(Robot r) {
-        if (phase!=PH_FIGHT || !r.alive || r.stunTime>0 || r.cd4>0) return false;
-        r.cd4=COMBO_CD;
-        emit(EV_COMBO,r.x,r.y,0,r.slot);
-        // Guarda timers já atualizados neste frame: poderes prontos seguem prontos,
-        // e poderes em recarga continuam de onde estavam.
-        float oldCd1=r.cd1,oldCd2=r.cd2,oldCd3=r.cd3;
-        r.cd1=r.cd2=r.cd3=0;
-        if (r.type==1) {
-            useSuper(r);
-            startHammer(r,true);
-        } else if (r.type==3) {
-            // Dreno primeiro para aproveitar energia antes que o arco derrube o alvo.
-            useSuper(r); usePower(r,1); usePower(r,2);
-        } else {
-            usePower(r,1); usePower(r,2); useSuper(r);
-        }
-        r.cd1=oldCd1; r.cd2=oldCd2; r.cd3=oldCd3;
-        return true;
     }
 
     /** Terceiro poder exclusivo; nenhuma habilidade altera o tempo da partida. */
@@ -1091,20 +1041,6 @@ public class Game {
             if (difficulty == BotDifficulty.HARD) {
                 // Planeja uma rota pelo lado seguro das rodas antes de acelerar.
                 planAroundSpikes(r);
-            }
-            // Combo reservado para uma boa oportunidade; IA fácil usa raramente.
-            if (r.cd4<=0 && r.cd1<=0 && r.cd2<=0 && r.cd3<=0
-                && rnd.nextFloat() < (difficulty==BotDifficulty.HARD?.65f:difficulty==BotDifficulty.EASY?.07f:.25f)) {
-                float fx=(float)Math.cos(r.angle),fy=(float)Math.sin(r.angle);
-                boolean use=false;
-                switch(r.type) {
-                    case 0: use=dist<290 && dx*fx+dy*fy>dist*.7f
-                        && (difficulty!=BotDifficulty.HARD || clearSpikePath(r.x,r.y,r.x+fx*510,r.y+fy*510,154)); break;
-                    case 1: use=dist<185 && dx*fx+dy*fy>55 && Math.hypot(dx-fx*HAMMER_REACH,dy-fy*HAMMER_REACH)<75; break;
-                    case 2: use=dist<450 && blinkDistance(r)>=100; break;
-                    case 3: use=dist<EMP_RADIUS && r.hp<r.maxHp-10; break;
-                }
-                if(use)r.wantP4=true;
             }
             // poderes conforme distancia
             if (r.cd1 <= 0 && rnd.nextFloat() < difficulty.power1Chance) {

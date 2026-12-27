@@ -221,22 +221,33 @@ public class DesktopRegression {
         Thread.sleep(230);
         synchronized (get("stateLock")) {
             check(practice.phaseTimer==timer,"contagem regressiva congelada");
-            app.controls(1,0,true,true,true,true);
-            check((float)get("joyX")==0 && !(boolean)get("pressP1") && !(boolean)get("pressP2") && !(boolean)get("pressP3") && !(boolean)get("pressP4"),"entrada bloqueada durante pausa");
+            app.controls(1,0,true,true,true);
+            check((float)get("joyX")==0 && !(boolean)get("pressP1") && !(boolean)get("pressP2") && !(boolean)get("pressP3"),"entrada bloqueada durante pausa");
             click(.5,.57,1);
             check(!(boolean)get("trainPaused"),"continuar");
-            practice.phase=Game.PH_FIGHT;
+            // O teclado já prepara o movimento durante a contagem, mas o robô não anda.
+            practice.phase=Game.PH_COUNTDOWN;
+            practice.phaseTimer=.08f;
+            float before=practice.robots[0].x;
+            app.controls(1,0,true,true,true);
+            check((float)get("joyX")==1f && !(boolean)get("pressP1") && !(boolean)get("pressP2") && !(boolean)get("pressP3"),"entrada direcional durante contagem, sem poderes");
+            practice.setInput(0,(float)get("joyX"),(float)get("joyY"),false,false,false);
+            practice.update(.04f);
+            check(practice.robots[0].x==before,"imóvel durante contagem");
+            practice.update(.05f);
+            check(practice.phase==Game.PH_FIGHT&&practice.robots[0].x==before,"imóvel até fim da contagem");
+            practice.update(.02f);
+            check(practice.robots[0].x>before,"movimento na largada sem novo comando");
+            app.controls(0,0,false,false,false);
             int savedType=practice.robots[0].type;
             for(int type=0;type<Game.TYPE_NAMES.length;type++){
                 check(Game.POWER_NAMES[type].length==3,"três poderes para "+Game.TYPE_NAMES[type]);
                 practice.robots[0].type=type;
-                render("quatro-poderes-"+type);
+                render("tres-poderes-"+type);
             }
             practice.robots[0].type=savedType;
             key(KeyEvent.VK_L);
             check((boolean)get("pressP3") && !(boolean)get("pressP1") && !(boolean)get("pressP2"),"L ativa somente superpoder");
-            key(KeyEvent.VK_U);
-            check((boolean)get("pressP4"),"U ativa combo");
             practice.robots[0].cd1=2f;
             app.pauseGame(); // Android onPause / minimização
             check((boolean)get("trainPaused"),"pausa automática ao minimizar");
