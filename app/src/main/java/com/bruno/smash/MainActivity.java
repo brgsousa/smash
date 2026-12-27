@@ -443,7 +443,7 @@ public class MainActivity extends Platform implements Net.Listener {
 
     /** Cliente: a tela segue a fase que o host transmite. É chamado ao
      *  receber LOBBY, ao receber STATE e a cada frame do loop — se o
-     *  pacote de início se perder, o próximo estado (25 Hz) tira o
+     *  pacote de início se perder, o próximo estado (30 Hz) tira o
      *  cliente do lobby e coloca na arena (correção da v1.5: antes só o
      *  LOBBY, enviado uma única vez, fazia essa transição). Sob a stateLock. */
     private void syncScreenWithPhase() {
@@ -474,11 +474,13 @@ public class MainActivity extends Platform implements Net.Listener {
     }
 
     @Override public void onLobbyChanged() {
-        ui.post(() -> { synchronized (stateLock) { syncScreenWithPhase(); } });
+        synchronized(stateLock){syncScreenWithPhase();}
     }
 
     @Override public void onStateChanged() {
-        ui.post(() -> { synchronized (stateLock) { syncScreenWithPhase(); } });
+        // STATE chega 30 vezes/s. A transição usa apenas estado protegido e
+        // o loop já invalida a View; não enfileire dezenas de tarefas na UI.
+        synchronized(stateLock){syncScreenWithPhase();}
     }
 
     @Override public void onHostLost() {
@@ -510,6 +512,9 @@ public class MainActivity extends Platform implements Net.Listener {
             float netAcc = 0f;
             float scoreAcc = 0f;
             float lobbyAcc = 0f;
+            float lastSentX=Float.NaN,lastSentY=Float.NaN;
+            long lastPing=0;
+            final float STATE_INTERVAL=1f/30f, INPUT_HEARTBEAT=1f/30f;
             while (loopRunning) {
                 try {
                     long now = System.nanoTime();
@@ -520,6 +525,15 @@ public class MainActivity extends Platform implements Net.Listener {
                         // cliente: tela sempre seguindo a fase do host,
                         // mesmo se algum callback/pacote se perder (v1.5)
                         syncScreenWithPhase();
+                        // Ping medido por relógio monotônico, em jogo e lobby.
+                        // O pedido de recuperação do lobby não é enviado durante
+                        // o combate, portanto não provoca snapshots extras.
+                        if(!iAmHost && net.running && net.mySlot>=0 &&
+                                (screen==Screen.LOBBY||screen==Screen.GAME) &&
+                                (lastPing==0||now-lastPing>=800_000_000L)){
+                            lastPing=now;
+                            net.sendPing(screen==Screen.LOBBY);
+                        }
                         // Enquanto pausado, o relógio do loop segue sem acumular dt.
                         // A simulação, efeitos, cooldowns e contagens ficam congelados.
                         if (!(trainPaused && canPauseTraining())) {
@@ -547,8 +561,10 @@ public class MainActivity extends Platform implements Net.Listener {
                                     pressP1 = pressP2 = pressP3 = pressP4 = false;
                                     game.update(dt);
                                     netAcc += dt;
-                                    if (!game.training && netAcc >= 0.04f) { // 25 Hz
-                                        netAcc = 0f;
+                                    if (!game.training && netAcc >= STATE_INTERVAL) { // 30 Hz reais
+                                        // Mantém a fração que sobrou de cada frame.
+                                        // Resetar para zero quantizava 40ms para 3 frames (20Hz).
+                                        netAcc = Math.min(STATE_INTERVAL,Math.max(0f,netAcc-STATE_INTERVAL));
                                         net.broadcastState();
                                         view.consumeEvents(true); // consome e limpa após transmitir
                                     }
@@ -562,9 +578,16 @@ public class MainActivity extends Platform implements Net.Listener {
                                 }
                             } else if (screen == Screen.GAME && !iAmHost) {
                                 netAcc += dt;
-                                if (netAcc >= 0.04f) {
-                                    netAcc = 0f;
+                                // Mudanças de direção e poderes saem no primeiro
+                                // tick (até 60 Hz); comandos estáveis a 30 Hz, inclusive
+                                // soltar o joystick. Nenhum atraso artificial de 40–50 ms.
+                                boolean changed=!Float.isFinite(lastSentX)||Math.abs(joyX-lastSentX)>.004f||
+                                    Math.abs(joyY-lastSentY)>.004f;
+                                if(changed||pressP1||pressP2||pressP3||pressP4||netAcc>=INPUT_HEARTBEAT){
+                                    netAcc=netAcc>=INPUT_HEARTBEAT?
+                                        Math.min(INPUT_HEARTBEAT,Math.max(0f,netAcc-INPUT_HEARTBEAT)):0f;
                                     net.sendInput(joyX, joyY, pressP1, pressP2, pressP3, pressP4);
+                                    lastSentX=joyX;lastSentY=joyY;
                                     pressP1 = pressP2 = pressP3 = pressP4 = false;
                                 }
                             } else if (screen == Screen.LOBBY && net.isHost && !game.training
@@ -596,7 +619,7 @@ public class MainActivity extends Platform implements Net.Listener {
                                 if (me != null && (me.ready != myReady || me.type != myType) && netAcc >= 0.25f) {
                                     net.sendSet(myType, myReady);
                                     netAcc = 0;
-                                } else if (netAcc >= 1.0f) { netAcc = 0f; net.sendPing(); }
+                                } else if (netAcc >= 1.0f) { netAcc=0f; } // ping separado do SET
                             } else if (screen == Screen.LOBBY && net.isHost && !game.training) {
                                 // host no lobby retransmite 1x/s: garante que
                                 // cliente vindo da revanche volte ao lobby e que
@@ -609,7 +632,10 @@ public class MainActivity extends Platform implements Net.Listener {
                             // (lobby e partida): garante convergência mesmo se um
                             // pacote UDP se perder; merge é idempotente
                             scoreAcc += dt;
-                            if (scoreAcc >= 3.0f) {
+                            // A tabela inteira não precisa disputar a rede a cada
+                            // três segundos no combate. Vitória/join ainda sincronizam
+                            // na hora; reconciliação periódica continua idempotente.
+                            if (scoreAcc >= (screen==Screen.GAME?12f:3f)) {
                                 scoreAcc = 0f;
                                 if (!game.training && net.running && net.mySlot >= 0
                                         && (screen == Screen.LOBBY || screen == Screen.GAME))
@@ -986,17 +1012,10 @@ public class MainActivity extends Platform implements Net.Listener {
                     if (rnd.nextFloat() < dt * 9f * fade) spawnSmoke(wk.x, wk.y, false);
                 }
             }
-            // interpolacao do cliente
-            if (!net.isHost && !game.training) {
-                float f = Math.min(1f, dt * 14f);
-                for (Game.Robot r : game.robots) {
-                    if (r == null) continue;
-                    r.rx += (r.x - r.rx) * f;
-                    r.ry += (r.y - r.ry) * f;
-                    r.rangle = Game.turnToward(r.rangle, r.angle, dt * 10f);
-                    if (r.hitFlash > 0) r.hitFlash -= dt;
-                }
-            }
+            // Compensação visual limitada: o cliente continua a receber
+            // posições e velocidades autoritativas, sem simular dano/regras.
+            if (!net.isHost && !game.training)
+                game.updateClientVisualPose(dt,net.stateAgeMs(),net.latencyMs(),net.mySlot,joyX,joyY);
             // Emissores contínuos, limitados por tempo e massa global de partículas.
             if(screen==Screen.GAME&&game.phase==Game.PH_FIGHT){
                 for(Game.Robot r:game.robots){
@@ -2428,9 +2447,25 @@ public class MainActivity extends Platform implements Net.Listener {
             if (pauseAvailable)
                 button(c, "pausarTreino", "Ⅱ  PAUSAR", edge+topW+w*.007f+pauseW*.5f, topY, pauseW, topH, 0xFF245D60, true);
 
-            textPaint.setTextSize(h*.025f);
+            // Métricas lado a lado em um pequeno painel: FPS mede desenho,
+            // PING mede ida e volta pelo protocolo (inclui espera por processamento).
+            float metricX=w*.945f,metricWidth=w*.097f;
+            textPaint.setTextAlign(Paint.Align.CENTER);
+            textPaint.setTextSize(h*.024f);
             textPaint.setColor(0xFF76D9E3);
-            if(fpsDisplay>0) c.drawText(fpsDisplay+" FPS",w*.945f,h*.12f,textPaint);
+            c.drawText(fitText(fpsDisplay>0?fpsDisplay+" FPS":"— FPS",metricWidth),metricX,h*.111f,textPaint);
+            int latency=game.training?0:net.latencyMs();
+            textPaint.setColor(latency<0?0xFF9BA9B4:latency<=60?0xFF72E69C:latency<=120?0xFFFFD168:0xFFFF777C);
+            String label=game.training?"LOCAL 0 ms":(net.isHost?"MAX ":"PING ")+(latency<0?"—":String.valueOf(latency))+" ms";
+            c.drawText(fitText(label,metricWidth),metricX,h*.137f,textPaint);
+            if(!game.training&&!net.isHost&&net.mySlot>=0){
+                int age=net.stateAgeMs();
+                if(age>250 || age<0){
+                    textPaint.setTextSize(h*.019f);textPaint.setColor(0xFFFF777C);
+                    String warning=age<0?"SEM ESTADO":"ESTADO "+age+" ms";
+                    c.drawText(fitText(warning,metricWidth),metricX,h*.157f,textPaint);
+                }
+            }
             Game.Robot me = (net.mySlot >= 0 && net.mySlot < 4) ? game.robots[net.mySlot] : null;
             boolean iPlay = me != null && me.alive && game.phase == Game.PH_FIGHT && !trainPaused;
             if (DESKTOP) {

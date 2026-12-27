@@ -7,10 +7,10 @@ import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** Rede local (LAN) do S.M.A.S.H.: descoberta UDP broadcast + host autoritativo UDP. */
@@ -54,7 +54,27 @@ public class Net {
     private Thread rxThread, discoveryThread;
     private InetAddress hostAddr;
     private int hostPort = GAME_PORT;
-    private volatile long lastHostPacket = 0;
+    // A leitura UDP do convidado independe da trava de desenho/simulação.
+    // Um receptor por conexão, com mailbox limitado e um consumidor sob lock.
+    private volatile ClientSession clientSession;
+    private static final int CLIENT_STATE_LIMIT = 4, CLIENT_INBOX_LIMIT = 64;
+    private static final class Received {
+        final String[] fields;
+        final long receivedNs;
+        Received(String[] fields,long receivedNs){this.fields=fields;this.receivedNs=receivedNs;}
+        String kind(){return fields[1];}
+        long stateSeq(){return fields.length>13?parseLong(fields[13]):-1;}
+    }
+    private static final class ClientSession {
+        final DatagramSocket socket;
+        final InetAddress host;
+        final int port;
+        final ArrayDeque<Received> inbox=new ArrayDeque<>();
+        long lastReceivedNs=System.nanoTime();
+        ClientSession(DatagramSocket socket,InetAddress host,int port){
+            this.socket=socket;this.host=host;this.port=port;
+        }
+    }
     private final ConcurrentHashMap<Integer, Long> clientSeen = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, InetAddress> clientAddr = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Integer, Integer> clientPort = new ConcurrentHashMap<>();
@@ -73,12 +93,73 @@ public class Net {
     // não desfaz um aceite/troca mais novo (v1.6, preparação de 15 s).
     private final ConcurrentHashMap<Integer, Long> lastSetSeq = new ConcurrentHashMap<>();
     private long txSetSeq = 0;
+    private long txInputSeq = 0;
+    // Joystick: somente a sequência mais recente prevalece. Bits de ações
+    // descartadas por reordenação ainda podem chegar uma vez, sem rebobinar o
+    // direcional. Janela curta evita ativar poderes muito atrasados.
+    private final long[] lastInputSeq = new long[Game.MAX_PLAYERS];
+    private final int[] inputWindow = new int[Game.MAX_PLAYERS];
+    private static final long FRESH_NS = 5_000_000_000L;
+    private boolean pingPending, haveRtt, haveState;
+    private long pingSentNs, rttAtNs, stateAtNs;
+    private int lastRtt = -1;
+    private final int[] guestRtt = new int[Game.MAX_PLAYERS];
+    private final long[] guestRttAt = new long[Game.MAX_PLAYERS];
+    // LOBBY pode antecipar o ID/fase do STATE; comparamos só snapshots.
+    private String lastStateMatch = "";
+    private int lastStateRound = -1;
 
     public Net(Game game, Listener listener, Object lock, Score score) {
         this.game = game; this.listener = listener; this.lock = lock; this.score = score;
+        resetMeasurements();
     }
 
     public void setMyDeviceId(String id) { myDeviceId = id == null ? "" : id; }
+
+    private void resetSlotMeasures(int slot) {
+        lastInputSeq[slot] = -1;
+        inputWindow[slot] = 0;
+        guestRtt[slot] = -1;
+        guestRttAt[slot] = 0;
+    }
+
+    private void resetMeasurements() {
+        for (int i = 0; i < Game.MAX_PLAYERS; i++) resetSlotMeasures(i);
+        pingPending = haveRtt = haveState = false;
+        lastRtt = -1; lastStateRound = -1; lastStateMatch = "";
+        txInputSeq = 0;
+    }
+
+    private static boolean fresh(long now, long then) {
+        long elapsed = now - then;
+        return elapsed >= 0 && elapsed <= FRESH_NS;
+    }
+
+    /** RTT real do convidado; no host, o maior RTT humano recente. */
+    public int latencyMs() {
+        synchronized (lock) {
+            long now = System.nanoTime();
+            if (!isHost) return haveRtt && fresh(now, rttAtNs) ? lastRtt : -1;
+            boolean connectedGuest = false;
+            int max = -1;
+            for (int i = 1; i < Game.MAX_PLAYERS; i++) {
+                Game.Player p = game.players[i];
+                if (p == null || p.ai || !p.connected || !clientAddr.containsKey(i)) continue;
+                connectedGuest = true;
+                if (guestRtt[i] >= 0 && fresh(now, guestRttAt[i]))
+                    max = Math.max(max, guestRtt[i]);
+            }
+            return connectedGuest ? max : 0;
+        }
+    }
+
+    /** Idade do último snapshot aceito; -1 sem snapshot recente. */
+    public int stateAgeMs() {
+        synchronized (lock) {
+            long now = System.nanoTime();
+            return haveState && fresh(now, stateAtNs) ? (int)((now - stateAtNs)/1_000_000L) : -1;
+        }
+    }
 
     public static String localIp() {
         try {
@@ -119,8 +200,10 @@ public class Net {
     }
 
     private void send(DatagramSocket s, String msg, InetAddress addr, int port) {
+        send(s,msg.getBytes(StandardCharsets.UTF_8),addr,port);
+    }
+    private void send(DatagramSocket s, byte[] data, InetAddress addr, int port) {
         try {
-            byte[] data = msg.getBytes(StandardCharsets.UTF_8);
             s.send(new DatagramPacket(data, data.length, addr, port));
         } catch (Exception ignored) {}
     }
@@ -232,8 +315,7 @@ public class Net {
                             if (f.length > 7 && game.phase != Game.PH_LOBBY
                                     && !game.matchId.isEmpty() && f[7].equals(game.matchId)) {
                                 enteredSlots.add(slot);
-                                game.setInput(slot, Float.parseFloat(f[3]), Float.parseFloat(f[4]),
-                                    f[5].equals("1"), f[6].equals("1"), f.length>8 && f[8].equals("1"), f.length>9 && f[9].equals("1"));
+                                applyInput(slot,f);
                             }
                             // cliente na arena mas host voltou ao lobby
                             // (revanche): devolve o lobby para ele acompanhar
@@ -261,11 +343,22 @@ public class Net {
                         int slot = Integer.parseInt(f[2]);
                         if (validClient(slot, p)) {
                             clientSeen.put(slot, System.currentTimeMillis());
-                            // Cliente no lobby pinga a cada 1 s. Se a partida
-                            // já começou (ele perdeu o pacote de início),
-                            // responde com lobby+estado atuais para ele
-                            // entrar na arena — nunca fica preso (v1.5).
-                            if (game.phase != Game.PH_LOBBY) {
+                            // PING|slot|nanoTime|RTT recente|recuperarLobby
+                            // O host ecoa o carimbo do convidado, sem comparar
+                            // relógios de máquinas diferentes.
+                            if (f.length >= 6) {
+                                long stamp;
+                                try { stamp = Long.parseLong(f[3]); }
+                                catch (NumberFormatException badStamp) { break; }
+                                int report = parseInt(f[4]);
+                                guestRtt[slot] = report >= 0 && report <= 5000 ? report : -1;
+                                guestRttAt[slot] = System.nanoTime();
+                                send(socket, MAGIC + "|PONG|" + stamp, p.getAddress(), p.getPort());
+                            }
+                            // Só se o cliente estiver tentando recuperar o
+                            // lobby; ping na arena não dispara outro snapshot.
+                            boolean recoverLobby = f.length < 6 || f[5].equals("1");
+                            if (recoverLobby && game.phase != Game.PH_LOBBY) {
                                 sendLobbyTo(slot);
                                 sendStateTo(slot);
                             }
@@ -287,6 +380,36 @@ public class Net {
                     }
                 }
                 checkClientTimeouts();
+    }
+
+    private void applyInput(int slot, String[] f) {
+        Game.Robot r = game.robots[slot];
+        if (r == null) return;
+        long seq = f.length > 10 ? parseLong(f[10]) : -1;
+        boolean newer = true;
+        if (seq >= 0) {
+            long last = lastInputSeq[slot];
+            if (last < 0 || seq > last) {
+                long step = last < 0 ? 32 : seq-last;
+                inputWindow[slot] = (step >= 32 ? 0 : inputWindow[slot] << (int)step) | 1;
+                lastInputSeq[slot] = seq;
+            } else {
+                long ago = last-seq;
+                if (ago >= 32) return;
+                int mask = 1 << (int)ago;
+                if ((inputWindow[slot] & mask) != 0) return; // duplicado
+                inputWindow[slot] |= mask;
+                newer = false;
+            }
+        } else if (lastInputSeq[slot] >= 0 || f.length > 10) {
+            // Não permita que um pacote sem sequência desfaça estado novo.
+            // Fixtures/formatos antigos são aceitos até receber uma sequência.
+            return;
+        }
+        game.setInput(slot,newer?Float.parseFloat(f[3]):r.jx,
+            newer?Float.parseFloat(f[4]):r.jy,
+            f[5].equals("1"),f[6].equals("1"),f.length>8&&f[8].equals("1"),
+            f.length>9&&f[9].equals("1"));
     }
 
     private boolean validClient(int slot, DatagramPacket p) {
@@ -314,7 +437,7 @@ public class Net {
             boolean sameAddr = a != null && a.equals(p.getAddress());
             if (sameDevice || (sameAddr && deviceId.isEmpty())) {
                 // Uma nova conexão reinicia a sequência. JOIN repetido não.
-                if (!validClient(s, p)) lastSetSeq.remove(s);
+                if (!validClient(s, p)) { lastSetSeq.remove(s); resetSlotMeasures(s); }
                 clientAddr.put(s, p.getAddress());
                 clientPort.put(s, p.getPort());
                 clientSeen.put(s, System.currentTimeMillis());
@@ -341,6 +464,7 @@ public class Net {
             return;
         }
         pl.deviceId = deviceId;
+        resetSlotMeasures(pl.slot);
         clientAddr.put(pl.slot, p.getAddress());
         clientPort.put(pl.slot, p.getPort());
         clientSeen.put(pl.slot, System.currentTimeMillis());
@@ -355,6 +479,7 @@ public class Net {
         clientAddr.remove(slot); clientPort.remove(slot); clientSeen.remove(slot);
         enteredSlots.remove(slot);
         lastSetSeq.remove(slot);
+        resetSlotMeasures(slot);
         if (game.phase == Game.PH_LOBBY) {
             game.players[slot] = null;
         } else if (game.players[slot] != null) {
@@ -377,7 +502,13 @@ public class Net {
     /** Começa a esperar a confirmação de entrada dos clientes nesta
      *  partida (chamado pelo host ao iniciar/revanche). */
     public void beginMatchWait() {
-        synchronized (lock) { enteredSlots.clear(); }
+        synchronized (lock) {
+            enteredSlots.clear();
+            // Novo matchId invalida os pacotes antigos e abre outra janela.
+            for (int i=1; i<Game.MAX_PLAYERS; i++) {
+                lastInputSeq[i] = -1; inputWindow[i] = 0;
+            }
+        }
     }
 
     /** Slots de clientes conectados que ainda não confirmaram ter
@@ -398,10 +529,11 @@ public class Net {
     public boolean allClientsEntered() { return pendingEntrants().isEmpty(); }
 
     private String lobbyMessage() {
-        StringBuilder sb = new StringBuilder(MAGIC).append("|LOBBY|").append(game.phase)
+        StringBuilder sb = new StringBuilder(400).append(MAGIC).append("|LOBBY|").append(game.phase)
             .append("|").append(++txSeq)
             .append("|").append(game.matchId == null ? "" : game.matchId)
-            .append(",").append(String.format(Locale.US, "%.2f", game.phaseTimer))
+            .append(",");
+        appendFixed(sb,game.phaseTimer,2)
             .append(",").append(game.obstaclesEnabled ? 1 : 0)
             .append(",").append(game.powerupsEnabled ? 1 : 0).append(",").append(game.fillBots ? 1 : 0)
             .append(",").append(game.comboEnabled ? 1 : 0);
@@ -420,7 +552,7 @@ public class Net {
     public void broadcastLobby() {
       synchronized (lock) {
         if (!isHost || socket == null) return;
-        String msg = lobbyMessage();
+        byte[] msg = lobbyMessage().getBytes(StandardCharsets.UTF_8);
         for (Integer slot : clientAddr.keySet())
             send(socket, msg, clientAddr.get(slot), clientPort.get(slot));
       }
@@ -434,9 +566,9 @@ public class Net {
     }
 
     private String stateMessage() {
-        StringBuilder sb = new StringBuilder(MAGIC).append("|STATE|")
-            .append(game.phase).append("|").append(game.round).append("|")
-            .append(String.format(Locale.US, "%.2f", game.phaseTimer)).append("|")
+        StringBuilder sb = new StringBuilder(1500).append(MAGIC).append("|STATE|")
+            .append(game.phase).append("|").append(game.round).append("|");
+        appendFixed(sb,game.phaseTimer,2).append("|")
             .append(game.roundWinner).append("|").append(game.champion).append("|");
         for (int i = 0; i < Game.MAX_PLAYERS; i++)
             sb.append(game.players[i] == null ? 0 : game.players[i].wins).append(",");
@@ -447,35 +579,48 @@ public class Net {
             if (r == null) continue;
             if (!first) sb.append(";");
             first = false;
-            sb.append(i).append(",").append(r.type).append(",")
-              .append(fmt(r.x)).append(",").append(fmt(r.y)).append(",").append(fmt(r.angle)).append(",")
-              .append(fmt(r.hp)).append(",").append(fmt(r.maxHp)).append(",").append(r.alive ? 1 : 0).append(",")
-              .append(fmt(r.cd1)).append(",").append(fmt(r.cd2)).append(",")
+            sb.append(i).append(",").append(r.type).append(",");
+            appendFixed(sb,r.x,1).append(",");
+            appendFixed(sb,r.y,1).append(",");
+            appendFixed(sb,r.angle,3).append(",");
+            appendFixed(sb,r.hp,1).append(",");
+            appendFixed(sb,r.maxHp,1).append(",").append(r.alive ? 1 : 0).append(",");
+            appendFixed(sb,r.cd1,1).append(",");
+            appendFixed(sb,r.cd2,1).append(",")
               .append(r.shieldTime > 0 ? 1 : 0).append(",").append(r.stunTime > 0 ? 1 : 0).append(",")
-              .append(r.sawTime > 0 ? 1 : 0).append(",").append(Math.round(r.hammerAge*1000)).append(",").append(fmt(r.pickupShield))
-              .append(",").append(Math.round(r.pickupShieldTime*1000)).append(",").append(fmt(r.cd3)).append(",").append(fmt(r.cd4));
+              .append(r.sawTime > 0 ? 1 : 0).append(",").append(Math.round(r.hammerAge*1000)).append(",");
+            appendFixed(sb,r.pickupShield,1).append(",").append(Math.round(r.pickupShieldTime*1000)).append(",");
+            appendFixed(sb,r.cd3,1).append(",");
+            appendFixed(sb,r.cd4,1).append(",");
+            appendFixed(sb,r.vx,1).append(",");
+            appendFixed(sb,r.vy,1);
         }
         sb.append("|");
         first = true;
         for (Game.Projectile p : game.projectiles) {
             if (!first) sb.append(";");
             first = false;
-            sb.append(fmt(p.x)).append(",").append(fmt(p.y)).append(",").append(fmt(p.angle)).append(",").append(p.owner);
+            appendFixed(sb,p.x,1).append(",");
+            appendFixed(sb,p.y,1).append(",");
+            appendFixed(sb,p.angle,3).append(",").append(p.owner);
         }
         sb.append("|");
         first = true;
         for (Game.Mine m : game.mines) {
             if (!first) sb.append(";");
             first = false;
-            sb.append(fmt(m.x)).append(",").append(fmt(m.y)).append(",").append(m.owner).append(",").append(m.armTime > 0 ? 0 : 1);
+            appendFixed(sb,m.x,1).append(",");
+            appendFixed(sb,m.y,1).append(",").append(m.owner).append(",").append(m.armTime > 0 ? 0 : 1);
         }
         sb.append("|");
         first = true;
         for (Game.Event e : game.events) {
             if (!first) sb.append(";");
             first = false;
-            sb.append(e.code).append(",").append(fmt(e.x)).append(",").append(fmt(e.y))
-              .append(",").append(fmt(e.amount)).append(",").append(e.slot);
+            sb.append(e.code).append(",");
+            appendFixed(sb,e.x,1).append(",");
+            appendFixed(sb,e.y,1).append(",");
+            appendFixed(sb,e.amount,1).append(",").append(e.slot);
         }
         sb.append("|").append(game.matchId == null ? "" : game.matchId);
         sb.append("|").append(++txSeq).append("|").append(game.obstaclesEnabled ? 1 : 0);
@@ -490,8 +635,9 @@ public class Net {
         for (Game.Powerup item : game.powerups) {
             if (!first) sb.append(";");
             first = false;
-            sb.append(item.type).append(",").append(fmt(item.x)).append(",").append(fmt(item.y))
-                .append(",").append(Math.round(item.life*1000));
+            sb.append(item.type).append(",");
+            appendFixed(sb,item.x,1).append(",");
+            appendFixed(sb,item.y,1).append(",").append(Math.round(item.life*1000));
         }
         // STATE contém a lista de bots: se o pacote LOBBY de início for perdido,
         // o cliente ainda sabe quem ocupa cada vaga e seus nomes no placar.
@@ -508,7 +654,7 @@ public class Net {
     public void broadcastState() {
       synchronized (lock) {
         if (!isHost || socket == null) return;
-        String msg = stateMessage();
+        byte[] msg = stateMessage().getBytes(StandardCharsets.UTF_8);
         for (Integer slot : clientAddr.keySet())
             send(socket, msg, clientAddr.get(slot), clientPort.get(slot));
       }
@@ -521,7 +667,26 @@ public class Net {
         send(socket, stateMessage(), a, port);
     }
 
-    private static String fmt(float v) { return String.format(Locale.US, "%.1f", v); }
+    /** Decimal fixo sem Formatter, boxing ou strings temporárias por número.
+     *  Zeros decimais finais são omitidos (o parser já aceita inteiros):
+     *  menos bytes por snapshot, inclusive em quatro jogadores. */
+    static StringBuilder appendFixed(StringBuilder out, float value, int digits) {
+        int scale = digits == 3 ? 1000 : digits == 2 ? 100 : 10;
+        // Valores de jogo têm magnitude pequena; fallback evita overflow.
+        if (!Float.isFinite(value) || Math.abs(value) > 1.e12f) return out.append(value);
+        long n = Math.round(Math.abs((double)value)*scale);
+        if (value < 0 && n != 0) out.append('-');
+        out.append(n/scale);
+        long fractional = n%scale;
+        if (fractional == 0) return out;
+        out.append('.');
+        for (int divisor = scale/10; divisor > 0; divisor /= 10) {
+            out.append((int)(fractional/divisor));
+            fractional %= divisor;
+            if (fractional == 0) break;
+        }
+        return out;
+    }
 
     // ---------------- CLIENTE ----------------
     public void scanRooms() {
@@ -571,53 +736,135 @@ public class Net {
             hostPort = room.port > 0 ? room.port : GAME_PORT;
         } catch (Exception e) { return false; }
         isHost = false; running = true; mySlot = -1;
-        lastHostPacket = System.currentTimeMillis();
-        rxThread = new Thread(this::clientLoop, "smash-client");
+        ClientSession session=new ClientSession(socket,hostAddr,hostPort);
+        clientSession=session;
+        rxThread = new Thread(()->clientLoop(session), "smash-client-rx");
         rxThread.setDaemon(true); rxThread.start();
+        Thread dispatcher = new Thread(()->clientDispatch(session), "smash-client-state");
+        dispatcher.setDaemon(true); dispatcher.start();
         // tenta entrar algumas vezes (UDP pode perder pacote)
         Thread joiner = new Thread(() -> {
-            for (int i = 0; i < 8 && running && mySlot < 0; i++) {
-                send(socket, MAGIC + "|JOIN|" + Game.VERSION + "|" + Game.sanitize(name) + "|" + type
-                    + "|" + myDeviceId, hostAddr, hostPort);
+            for (int i = 0; i < 8 && currentSession(session) && mySlot < 0; i++) {
+                send(session.socket, MAGIC + "|JOIN|" + Game.VERSION + "|" + Game.sanitize(name) + "|" + type
+                    + "|" + myDeviceId, session.host, session.port);
                 try { Thread.sleep(600); } catch (InterruptedException ignored) {}
             }
-            if (running && mySlot < 0) listener.onJoinRejected("Sem resposta do host. Confira se estão na mesma rede Wi-Fi.");
+            synchronized(lock) {
+                if (currentSession(session) && mySlot < 0)
+                    listener.onJoinRejected("Sem resposta do host. Confira se estão na mesma rede Wi-Fi.");
+            }
         }, "smash-join");
         joiner.setDaemon(true); joiner.start();
         return true;
     }
 
-    private void clientLoop() {
-        byte[] buf = new byte[8192];
-        while (running && !isHost) {
-            DatagramPacket p = new DatagramPacket(buf, buf.length);
-            try { socket.receive(p); }
-            catch (Exception e) {
-                synchronized (lock) {
-                    if (!running || isHost) return;
-                    if (mySlot < 0 || System.currentTimeMillis() - lastHostPacket <= 7000) continue;
-                    running = false;
-                    listener.onHostLost();
+    private boolean currentSession(ClientSession session) {
+        return clientSession==session && running && !isHost && !session.socket.isClosed();
+    }
+
+    /** Leitura contínua, mesmo quando um quadro de renderização está lento.
+     *  Não toca Game, Score ou listeners e nunca tenta adquirir stateLock.
+     *  Em sobrecarga só guardamos os quatro snapshots mais recentes. */
+    private void clientLoop(ClientSession session) {
+        byte[] buf=new byte[8192];
+        while (currentSession(session)) {
+            DatagramPacket p=new DatagramPacket(buf,buf.length);
+            try { session.socket.receive(p); }
+            catch(Exception e){
+                if (!currentSession(session)) return;
+                long now=System.nanoTime();
+                if (mySlot>=0 && now-session.lastReceivedNs>7_000_000_000L) {
+                    // O callback deve continuar sob a trava de estado.
+                    enqueue(session,new Received(new String[]{MAGIC,"HOST_LOST"},now));
+                    return;
                 }
                 continue;
             }
-            String msg = new String(p.getData(), 0, p.getLength(), StandardCharsets.UTF_8);
-            String[] f = msg.split("\\|", -1);
-            if (f.length < 2 || !f[0].equals(MAGIC)) continue;
-            try {
-              synchronized (lock) {
-                  if (!running || isHost) return;
-                  if (!p.getAddress().equals(hostAddr) || p.getPort() != hostPort) continue;
-                  lastHostPacket = System.currentTimeMillis();
-                  handleClientMessage(f);
-              }
-            } catch (Exception ignored) {}
+            long receivedNs=System.nanoTime();
+            if (!p.getAddress().equals(session.host) || p.getPort()!=session.port) continue;
+            String msg=new String(p.getData(),0,p.getLength(),StandardCharsets.UTF_8);
+            String[] f=msg.split("\\|",-1);
+            if (f.length<2 || !f[0].equals(MAGIC)) continue;
+            switch(f[1]){
+                case "ACCEPT":case "SCORE":case "REJECT":case "PONG":case "LOBBY":case "STATE":
+                    session.lastReceivedNs=receivedNs;
+                    enqueue(session,new Received(f,receivedNs));
+                    break;
+                default:break;
+            }
+        }
+    }
+
+    private void enqueue(ClientSession session,Received msg) {
+        synchronized(session.inbox) {
+            if (!currentSession(session)) return;
+            if (msg.kind().equals("STATE")) {
+                int states=0;Received oldest=null;
+                for(Received existing:session.inbox) if(existing.kind().equals("STATE")){
+                    states++;
+                    if(oldest==null || existing.stateSeq()<oldest.stateSeq()) oldest=existing;
+                }
+                if(states>=CLIENT_STATE_LIMIT){
+                    // Se o UDP reordenou um pacote ainda mais antigo, nem entre
+                    // com ele na fila. Só eventos visuais desse snapshot se perdem.
+                    if(msg.stateSeq()<=oldest.stateSeq())return;
+                    session.inbox.remove(oldest);
+                }
+            }
+            if(session.inbox.size()>=CLIENT_INBOX_LIMIT){
+                // Protege ACCEPT/REJECT, timeout e ao menos um STATE. SCORE e
+                // LOBBY são retransmitidos periodicamente, PONG a cada ping.
+                Received victim=null;
+                int states=0;
+                for(Received existing:session.inbox) if(existing.kind().equals("STATE"))states++;
+                if(states>1)for(Received existing:session.inbox)if(existing.kind().equals("STATE")){victim=existing;break;}
+                if(victim==null)for(Received existing:session.inbox){
+                    String kind=existing.kind();
+                    if(kind.equals("SCORE")||kind.equals("LOBBY")||kind.equals("PONG")){victim=existing;break;}
+                }
+                if(victim==null){
+                    // Patológico (mais de 64 mensagens de controle repetidas):
+                    // não cresça indefinidamente nem remova o snapshot único.
+                    for(Received existing:session.inbox) if(!existing.kind().equals("STATE")){victim=existing;break;}
+                }
+                if(victim!=null)session.inbox.remove(victim);
+                else return;
+            }
+            session.inbox.addLast(msg);
+            session.inbox.notifyAll();
+        }
+    }
+
+    private void clientDispatch(ClientSession session) {
+        while(currentSession(session)) {
+            // Espera sem adquirir lock de estado. Ao consegui-lo, RETIRA o
+            // pacote então (nunca segura um snapshot velho enquanto espera).
+            synchronized(session.inbox){
+                while(currentSession(session)&&session.inbox.isEmpty()){
+                    try{session.inbox.wait();}catch(InterruptedException e){return;}
+                }
+            }
+            synchronized(lock){
+                if(!currentSession(session))return;
+                Received msg;
+                synchronized(session.inbox){msg=session.inbox.pollFirst();}
+                if(msg==null)continue;
+                try{
+                    if(msg.kind().equals("HOST_LOST")){
+                        running=false;listener.onHostLost();return;
+                    }
+                    handleClientMessage(msg.fields,msg.receivedNs);
+                }catch(Exception ignored){}
+            }
         }
     }
 
     /** Trata uma mensagem do host. Chamado sob a trava de estado;
      *  separado do loop de socket para testar o protocolo headless. */
     void handleClientMessage(String[] f) {
+        handleClientMessage(f,System.nanoTime());
+    }
+    private void handleClientMessage(String[] f,long receivedNs) {
                 switch (f[1]) {
                     case "ACCEPT":
                         mySlot = Integer.parseInt(f[2]);
@@ -632,8 +879,18 @@ public class Net {
                     case "REJECT":
                         listener.onJoinRejected(f.length > 2 ? f[2] : "Recusado pelo host.");
                         break;
+                    case "PONG":
+                        if (f.length > 2 && pingPending && parseLong(f[2]) == pingSentNs) {
+                            long elapsed = receivedNs - pingSentNs;
+                            pingPending = false;
+                            if (elapsed >= 0 && elapsed <= FRESH_NS) {
+                                lastRtt = (int)((elapsed + 500_000L)/1_000_000L);
+                                rttAtNs = receivedNs; haveRtt = true;
+                            }
+                        }
+                        break;
                     case "LOBBY": if (parseLobby(f)) listener.onLobbyChanged(); break;
-                    case "STATE": if (parseState(f)) listener.onStateChanged(); break;
+                    case "STATE": if (parseState(f,receivedNs)) listener.onStateChanged(); break;
                 }
     }
 
@@ -653,6 +910,7 @@ public class Net {
         if (head.length > 0) {
             String[] cab = head[0].split(",", -1);
             game.matchId = cab[0].trim();
+            if (game.phase == Game.PH_LOBBY || !lastStateMatch.equals(game.matchId)) haveState = false;
             if (cab.length > 1) game.phaseTimer = parseFloat(cab[1]);
             game.obstaclesEnabled = cab.length > 2 && cab[2].equals("1");
             game.powerupsEnabled = cab.length > 3 && cab[3].equals("1");
@@ -684,11 +942,13 @@ public class Net {
         return true;
     }
 
-    private boolean parseState(String[] f) {
+    private boolean parseState(String[] f,long receivedNs) {
         // STATE|phase|round|timer|roundWinner|champion|wins,|robots|projectiles|mines|events|matchId|seq|ativados;tipo,x,y,tempoMs|todosProntos
         if (f.length < 16 || !acceptSeq(parseLong(f[13]))) return false;
         game.phase = parseInt(f[2]);
         game.round = parseInt(f[3]);
+        String incomingMatch = f[12].trim();
+        boolean newRound = !incomingMatch.equals(lastStateMatch) || game.round != lastStateRound;
         game.phaseTimer = parseFloat(f[4]);
         game.roundWinner = parseInt(f[5]);
         game.champion = parseInt(f[6]);
@@ -729,11 +989,15 @@ public class Net {
                 if (slot < 0 || slot >= Game.MAX_PLAYERS) continue;
                 seen[slot] = true;
                 Game.Robot r = game.robots[slot];
-                if (r == null) { r = new Game.Robot(); r.slot = slot; game.robots[slot] = r; r.rx = parseFloat(c[2]); r.ry = parseFloat(c[3]); r.rangle = parseFloat(c[4]); }
-                r.type = Game.clampType(parseInt(c[1]));
+                boolean snap = newRound || r == null;
+                if (r == null) { r = new Game.Robot(); r.slot = slot; game.robots[slot] = r; }
+                int type = Game.clampType(parseInt(c[1]));
+                boolean alive = c[7].equals("1");
+                snap |= r.alive != alive || r.type != type;
+                r.type = type;
                 r.x = parseFloat(c[2]); r.y = parseFloat(c[3]); r.angle = parseFloat(c[4]);
                 r.hp = parseFloat(c[5]); r.maxHp = parseFloat(c[6]);
-                r.alive = c[7].equals("1");
+                r.alive = alive;
                 r.cd1 = parseFloat(c[8]); r.cd2 = parseFloat(c[9]);
                 r.shieldTime = c[10].equals("1") ? 1f : 0f;
                 r.stunTime = c[11].equals("1") ? 1f : 0f;
@@ -743,9 +1007,13 @@ public class Net {
                 r.pickupShieldTime = c.length > 15 ? Math.max(0,parseInt(c[15])/1000f) : 0f;
                 float superCd = c.length > 16 ? Math.max(0,parseFloat(c[16])) : 0f;
                 float comboCd=game.comboEnabled && c.length>17?Math.max(0,parseFloat(c[17])):0f;
-                if(r.type==2 && (superCd>r.cd3+1 || comboCd>r.cd4+1)){r.rx=r.x;r.ry=r.y;r.rangle=r.angle;}
+                snap |= r.type==2 && (superCd>r.cd3+1 || comboCd>r.cd4+1);
                 r.cd3=superCd;
                 r.cd4=comboCd;
+                r.vx = c.length > 18 ? finiteFloat(c[18]) : 0f;
+                r.vy = c.length > 19 ? finiteFloat(c[19]) : 0f;
+                if (!r.alive) { r.vx = r.vy = 0; }
+                if (snap) { r.rx=r.x;r.ry=r.y;r.rangle=r.angle; }
             }
         }
         for (int i = 0; i < Game.MAX_PLAYERS; i++) if (!seen[i]) game.robots[i] = null;
@@ -779,7 +1047,7 @@ public class Net {
                         parseFloat(c[3]), parseInt(c[4])));
             }
         }
-        game.matchId = f[12].trim();
+        game.matchId = incomingMatch;
         game.startedReady = f[15].equals("1");
         String[] layout = f[14].split(";");
         game.obstaclesEnabled = layout.length > 0 && layout[0].equals("1");
@@ -803,6 +1071,9 @@ public class Net {
                     game.powerups.add(new Game.Powerup(type,x,y,life));
             }
         }
+        lastStateMatch = incomingMatch;
+        lastStateRound = game.round;
+        stateAtNs = receivedNs; haveState = true;
         return true;
     }
 
@@ -822,9 +1093,11 @@ public class Net {
 
     private void broadcastScore() {
         if (!isHost || socket == null) return;
-        for (String msg : scoreMessages(0))
+        for (String msg : scoreMessages(0)) {
+            byte[] data = msg.getBytes(StandardCharsets.UTF_8);
             for (Integer slot : clientAddr.keySet())
-                send(socket, msg, clientAddr.get(slot), clientPort.get(slot));
+                send(socket, data, clientAddr.get(slot), clientPort.get(slot));
+        }
     }
 
     private void sendScoreTo(int slot) {
@@ -861,10 +1134,13 @@ public class Net {
         if (isHost || socket == null || mySlot < 0 || hostAddr == null) return;
         // o ID da partida no INPUT é o ACK de entrada: o host sabe que
         // este celular já está na arena desta partida (v1.5)
-        send(socket, MAGIC + "|INPUT|" + mySlot + "|"
-            + String.format(Locale.US, "%.2f", jx) + "|" + String.format(Locale.US, "%.2f", jy)
-            + "|" + (p1 ? 1 : 0) + "|" + (p2 ? 1 : 0)
-            + "|" + (game.matchId == null ? "" : game.matchId) + "|" + (p3?1:0) + "|" + (p4&&game.comboEnabled?1:0), hostAddr, hostPort);
+        StringBuilder sb=new StringBuilder(80).append(MAGIC).append("|INPUT|").append(mySlot).append("|");
+        appendFixed(sb,jx,2).append("|");
+        appendFixed(sb,jy,2).append("|").append(p1?1:0).append("|").append(p2?1:0)
+            .append("|").append(game.matchId == null ? "" : game.matchId)
+            .append("|").append(p3?1:0).append("|").append(p4&&game.comboEnabled?1:0)
+            .append("|").append(++txInputSeq);
+        send(socket,sb.toString(),hostAddr,hostPort);
     }
 
     /** ACK explícito ao entrar na arena (o INPUT periódico reforça). */
@@ -880,25 +1156,37 @@ public class Net {
             + "|" + (++txSetSeq), hostAddr, hostPort);
     }
 
-    public void sendPing() {
-        if (isHost || socket == null || mySlot < 0 || hostAddr == null) return;
-        send(socket, MAGIC + "|PING|" + mySlot, hostAddr, hostPort);
+    public void sendPing() { sendPing(true); }
+    public void sendPing(boolean recoverLobby) {
+        synchronized (lock) {
+            if (isHost || socket == null || mySlot < 0 || hostAddr == null) return;
+            long now=System.nanoTime();
+            pingPending=true; pingSentNs=now;
+            int report=haveRtt && fresh(now,rttAtNs) ? lastRtt : -1;
+            send(socket,MAGIC+"|PING|"+mySlot+"|"+now+"|"+report+"|"+(recoverLobby?1:0),hostAddr,hostPort);
+        }
     }
 
     public void stop() {
+      synchronized(lock) {
         stopScan();
         if (!isHost && socket != null && mySlot >= 0 && hostAddr != null)
             send(socket, MAGIC + "|LEAVE|" + mySlot, hostAddr, hostPort);
         running = false;
+        ClientSession old=clientSession;clientSession=null;
         if (socket != null) { socket.close(); socket = null; }
+        if(old!=null) synchronized(old.inbox){old.inbox.clear();old.inbox.notifyAll();}
         clientAddr.clear(); clientPort.clear(); clientSeen.clear();
         enteredSlots.clear(); lastSetSeq.clear(); rxSeq = -1;
+        resetMeasurements();
         mySlot = -1; hostAddr = null;
+      }
     }
 
     private static int parseInt(String s) { try { return Integer.parseInt(s.trim()); } catch (Exception e) { return 0; } }
     private static long parseLong(String s) { try { return Long.parseLong(s.trim()); } catch (Exception e) { return -1; } }
     private static float parseFloat(String s) { try { return Float.parseFloat(s.trim()); } catch (Exception e) { return 0f; } }
+    private static float finiteFloat(String s) { float v=parseFloat(s); return Float.isFinite(v)?v:0f; }
 
     public List<Integer> clientSlots() {
         List<Integer> out = new ArrayList<>(clientAddr.keySet());

@@ -4,7 +4,7 @@ Combate de robôs com visão de cima para Android 7.0 ou superior e Windows 10/1
 Treine contra a IA ou jogue com 2 a 4 pessoas na mesma rede local. Todos os dispositivos
 precisam usar a **mesma versão** do jogo.
 
-**Versão 3.4** · `versionCode 25` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+**Versão 3.5** · `versionCode 26` · `com.bruno.smash` · minSdk 24 · targetSdk 34
 
 ## Baixar para Android
 
@@ -12,7 +12,7 @@ Baixe o APK assinado na [página da versão mais recente](https://github.com/brg
 
 ## Jogar no Windows
 
-Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v3.4-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
+Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v3.5-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
 Mantenha `smash.jar` e `runtime` junto ao executável. O jogo inclui o Java,
 abre em janela redimensionável e aceita um jogador por computador.
 
@@ -71,6 +71,34 @@ Vitórias em rounds e treinos contra a IA não somam pontos.
 | TESLA | 110 | Arco elétrico em cadeia (até 3 robôs) | Pulso EMP (atordoa perto + escudo) | DRENO: absorve até 16 HP de um adversário próximo (14 s) |
 
 No treino DIFÍCIL, os bots tomam decisões mais rápidas, atacam com mais precisão e contornam as rodas de espinhos, antecipando sua inércia.
+
+## Latência no multiplayer (v3.5)
+
+O HUD mostra **FPS** (taxa de desenho da interface) e **PING** em milissegundos
+(ida e volta real de um pacote de verificação, incluindo espera de processamento).
+No host, **MAX** indica a maior medição recente entre convidados humanos; no
+treino, LOCAL 0 ms. O convidado também vê um aviso **ESTADO** quando o último
+snapshot recebido/aceito já tem idade perceptível; "--" indica ausência de medição recente.
+Latência alta com FPS normal sugere rede/host; FPS baixo mesmo com ping baixo
+sugere gargalo de renderização ou processamento local.
+
+A versão reduz o atraso de jogabilidade sem mudar a autoridade do host:
+snapshots em 30 Hz com resíduo de tempo preservado, comandos alterados e
+poderes transmitidos no próximo tick (até 60 Hz), heartbeat de entrada a 30 Hz,
+sequências para impedir que pacotes fora de ordem restaurem movimento velho,
+codificação numérica compacta, menos sincronização de ranking durante a luta
+eliminação de tarefas desnecessárias na fila da interface e leitura UDP independente do desenho, com fila de no máximo quatro snapshots recentes. Velocidades
+autoritativas permitem prever apenas a posição visual por até 120 ms, inclusive
+a resposta ao joystick; colisões, poderes, dano e pontuação continuam definidos
+pelo host. Previsão tem limites, respeita contagem, atordoamento, paredes e
+obstáculos e se corrige aos snapshots.
+
+Em uma simulação de deslocamento com RTT 60 ms e snapshots de 30 Hz,
+o atraso visual médio equivalente caiu de 108,9 para 18,1 ms (teste
+`ClientVisualRegression`), não uma medição de Wi-Fi real. O teste de dois
+loops reais por UDP local verifica cadência, ping e entrega de direção
+(`LanLoopRegression`); `LatencyNetRegression` cobre estado, latência e
+reordenação e fila de snapshots sob contenção. Na sobrecarga extrema, somente os efeitos antigos dos snapshots descartados podem se perder; o estado mais recente prevalece. A melhoria final deve ser medida nos celulares dos jogadores.
 
 ## Atualizações no Android
 
@@ -131,7 +159,7 @@ Com JDK 21, se o D8 do Build Tools 34 falhar, use o Build Tools 36.1.0:
 ANDROID_BUILD_TOOLS_VERSION=36.1.0 bash ./build-manual.sh
 ```
 
-O script verifica a assinatura e gera `smash-v3.4.apk`
+O script verifica a assinatura e gera `smash-v3.5.apk`
 na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
 
 **Para manter o nickname e a pontuação**, atualize o jogo por cima da instalação
@@ -272,7 +300,7 @@ de Canvas usadas pelas telas compartilhadas. O lançador nativo fica em `desktop
   projéteis, minas, IA dos robôs de treino, regras de placar/campeão).
 - `Net.java` — rede local por UDP: descoberta por broadcast (porta 47777), jogo na
   porta 47778. Host autoritativo: clientes enviam inputs, host simula e transmite o
-  estado a 25 Hz; cliente interpola as posições. Handshake confere a versão.
+  estado a 30 Hz; cliente interpola e prevê apenas a posição visual. Handshake confere a versão.
   Timeout de 7 s trata desconexão sem travar a partida dos outros.
 - `MainActivity.java` — telas (menu, scan, lobby, treino, arena), renderização Canvas,
   HUD, joystick/botões touch, partículas, tremida de tela.
@@ -296,6 +324,7 @@ de Canvas usadas pelas telas compartilhadas. O lançador nativo fica em `desktop
 
 ## Histórico de versões
 
+- **v3.5** (versionCode 26, 27/12/2026) — Ping no HUD, 30 Hz de snapshots, entrada imediata, serialização compacta, previsão visual limitada e melhorias no cliente LAN.
 - **v3.4** (versionCode 25, 27/12/2026) — Três músicas originais modernas em rotação sem repetição, novos sons e efeitos visuais de poderes, partículas limitadas e botão SAIR DO JOGO no menu (Android e Windows).
 - **v3.3** (versionCode 24, 27/12/2026) — Atualizador Android via GitHub Releases: consulta no menu, download confirmado, SHA-256, pacote, versão e certificado oficial verificados; instalação confirmada pelo sistema.
 - **v3.2** (versionCode 23, 27/12/2026) — Controles compactos em telas grandes/alta resolução, power-ups ativados por padrão e COMBO opcional (desligado por padrão) no treino e multiplayer; quando habilitado, recarga independente de 26 s para todos os participantes.
