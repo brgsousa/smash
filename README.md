@@ -4,7 +4,7 @@ Combate de robôs com visão de cima para Android 7.0 ou superior e Windows 10/1
 Treine contra a IA ou jogue com 2 a 4 pessoas na mesma rede local. Todos os dispositivos
 precisam usar a **mesma versão** do jogo.
 
-**Versão 3.0** · `versionCode 21` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+**Versão 3.1** · `versionCode 22` · `com.bruno.smash` · minSdk 24 · targetSdk 34
 
 ## Baixar para Android
 
@@ -12,7 +12,7 @@ Baixe o APK assinado na [página da versão mais recente](https://github.com/brg
 
 ## Jogar no Windows
 
-Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v3.0-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
+Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v3.1-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
 Mantenha `smash.jar` e `runtime` junto ao executável. O jogo inclui o Java,
 abre em janela redimensionável e aceita um jogador por computador.
 
@@ -107,7 +107,7 @@ Com JDK 21, se o D8 do Build Tools 34 falhar, use o Build Tools 36.1.0:
 ANDROID_BUILD_TOOLS_VERSION=36.1.0 bash ./build-manual.sh
 ```
 
-O script verifica a assinatura e gera `smash-v3.0.apk`
+O script verifica a assinatura e gera `smash-v3.1.apk`
 na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
 
 **Para manter o nickname e a pontuação**, atualize o jogo por cima da instalação
@@ -161,12 +161,24 @@ O APK compilado localmente com a mesma chave tem a mesma identidade de assinatur
 ## Gráficos 3D
 
 No Android, a arena usa OpenGL ES 2.0, malhas tridimensionais de robôs, arena,
-obstáculos e objetos de combate, iluminação direcional, teste de profundidade e
-sombras de contato. Os buffers de vértices são enviados à GPU uma única vez por
-contexto e a simulação publica snapshots pequenos sem bloquear a thread GL.
+obstáculos e objetos de combate, teste de profundidade e materiais procedurais.
+A versão 3.1 usa um mapa RGBA de 128×128 gerado uma vez: normal tangente (RG),
+rugosidade (B) e variação de superfície (A). Luz dourada baixa, preenchimento
+frio, BRDF microfacet, reflexos de ambiente e reflexos planares dos robôs/obstáculos
+no piso. Sombras direcionais suaves e oclusão de contato/local aproximam AO;
+transmissão difusa envolvente simula subsurface scattering em partes pintadas
+e poliméricas. A neblina é uma aproximação analítica por altura com espalhamento
+da luz. Bloom de resolução reduzida, motion blur localizado por movimento dos
+robôs e tone mapping ACES aproximado são aplicados antes do HUD, que fica nítido.
+O HDR usa armazenamento linear compacto em RGBA8, sem exigir extensões de
+meia precisão. Resolução interna adaptativa (lado maior de 1280/1024/768/640),
+bloom a 1/4 e reflexos a 1/3; se os alvos de renderização falharem, mantém a
+iluminação direta sem pós-processamento. Os buffers de vértices são enviados
+à GPU uma única vez por contexto e a simulação publica snapshots pequenos.
 A câmera ortográfica oblíqua mantém a correspondência com a arena física e HUD.
 A meta de 60 FPS desconta a duração da atualização; o HUD exibe FPS medidos na UI.
-O modo compatível Canvas e as outras plataformas usam renders das mesmas malhas 3D;
+O modo compatível Canvas e as outras plataformas usam renders das mesmas malhas 3D,
+com arena estática e retratos atualizados; os efeitos em tempo real são do Android GLES2;
 a simulação, a rede e os controles são compartilhados e não foram reescritos.
 Em Android que não inicializar GL, o renderer Canvas continua disponível.
 
@@ -174,6 +186,18 @@ A trilha original continua incluída. No Android, recursos opcionais `musica_1`,
 `musica_2` e `musica_3` em `res/raw` entram automaticamente numa fila
 aleatória sem repetir a última faixa na transição. Essas três músicas novas
 ainda precisam ser fornecidas; sem elas, a música legada toca em loop.
+
+### Teste gráfico sem Android
+No Linux com EGL/GLES2 Mesa, Python, NumPy e Pillow:
+```bash
+mkdir -p /tmp/smash-lighting/classes /tmp/smash-lighting/assets
+javac -d /tmp/smash-lighting/classes app/src/main/java/com/bruno/smash/{ArenaLighting,ArenaModels}.java tools/LightingRegression.java
+java -cp /tmp/smash-lighting/classes com.bruno.smash.LightingRegression /tmp/smash-lighting/assets
+python tools/test-lighting-egl.py /tmp/smash-lighting/assets build/lighting-tests
+```
+O teste compila os shaders reais, renderiza a cena com e sem pós-processamento
+e verifica diferenças de pixels e erros de GL. Não mede FPS de um aparelho físico.
+Passe `--export-art` somente quando desejar regenerar os retratos e piso estático.
 
 ## Testes sem Android SDK
 
@@ -223,6 +247,7 @@ de Canvas usadas pelas telas compartilhadas. O lançador nativo fica em `desktop
 
 ## Histórico de versões
 
+- **v3.1** (versionCode 22, 27/12/2026) — Materiais procedurais com normal e roughness, iluminação golden hour, sombras suaves, AO/SSS aproximados, reflexos planares/ambiente, neblina de altura, bloom, motion blur localizado, ACES e resolução adaptativa.
 - **v3.0** (versionCode 21, 27/12/2026) — Removido o COMBO; permanecem três poderes individuais. Direcional liberado durante a contagem, com movimento e poderes bloqueados até a largada.
 - **v2.9** (versionCode 20, 26/12/2026) — O COMBO recarrega de forma independente; não consome os outros poderes e preserva os tempos restantes.
 - **v2.8** (versionCode 19, 26/12/2026) — COMBO roxo (3 em 1) específico de cada chassi, recarga de 26 s, IA e LAN.
