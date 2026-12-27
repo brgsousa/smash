@@ -11,13 +11,21 @@ import javax.swing.SwingUtilities;
 /** Two actual game loops and UDP sockets, including guest HUD, latency and
  * control delivery. Runs without Android hardware via desktop Canvas adapter. */
 public final class LanLoopRegression {
-    static MainActivity host,guest;
-    static Object get(Object o,String key)throws Exception{
-        Field f=o.getClass().getDeclaredField(key);f.setAccessible(true);return f.get(o);
+    static final class WifiTestActivity extends MainActivity {
+        volatile boolean requested;
+        @Override void setLanLatencyMode(boolean enabled){requested=enabled;}
+        @Override boolean lanLatencyModeRequested(){return requested;}
     }
-    static void set(Object o,String key,Object value)throws Exception{
-        Field f=o.getClass().getDeclaredField(key);f.setAccessible(true);f.set(o,value);
+    static WifiTestActivity host,guest;
+    static Field field(Object o,String key)throws Exception{
+        for(Class<?> c=o.getClass();c!=null;c=c.getSuperclass()){
+            try{Field f=c.getDeclaredField(key);f.setAccessible(true);return f;}
+            catch(NoSuchFieldException ignored){}
+        }
+        throw new NoSuchFieldException(key);
     }
+    static Object get(Object o,String key)throws Exception{return field(o,key).get(o);}
+    static void set(Object o,String key,Object value)throws Exception{field(o,key).set(o,value);}
     static void call(MainActivity a,String method)throws Exception{
         Method m=MainActivity.class.getDeclaredMethod(method);m.setAccessible(true);
         synchronized(get(a,"stateLock")){m.invoke(a);}
@@ -38,11 +46,11 @@ public final class LanLoopRegression {
         synchronized(get(a,"stateLock")){return game(a).phase==p;}
     }
     static void create()throws Exception{
-        host=new MainActivity();
+        host=new WifiTestActivity();
         host.prefs.edit().putBoolean("nome_escolhido",true).putBoolean("mudo",true)
             .putString("meu_id","host-loop-test").putString("nome","Host").apply();
         host.initialize();host.surface.setSize(1280,720);
-        guest=new MainActivity();
+        guest=new WifiTestActivity();
         guest.prefs.edit().putBoolean("nome_escolhido",true).putBoolean("mudo",true)
             .putString("meu_id","guest-loop-test").putString("nome","Convidado").apply();
         guest.initialize();guest.surface.setSize(1280,720);
@@ -66,6 +74,7 @@ public final class LanLoopRegression {
     static void test()throws Exception{
         SwingUtilities.invokeAndWait(()->{try{create();}catch(Exception e){throw new RuntimeException(e);}});
         await(LanLoopRegression::hasTwoPlayers,"guest join",5000);
+        check(host.requested&&guest.requested,"solicita Wi-Fi LL no anfitrião e convidado");
         synchronized(get(guest,"stateLock")){
             set(guest,"myReady",true);
             net(guest).sendSet(0,true);
@@ -106,6 +115,13 @@ public final class LanLoopRegression {
         // a long sequence of obsolete snapshots keep the client behind.
         await(()->net(guest).stateAgeMs()>=0&&net(guest).stateAgeMs()<100,
             "fresh state after Canvas draw",500);
+        guest.pauseGame();
+        check(!guest.requested&&host.requested&&!((boolean)get(guest,"trainPaused")),
+            "minimizar libera Wi-Fi LL sem pausar multiplayer");
+        guest.resumeGame();
+        check(guest.requested,"retoma Wi-Fi LL");
+        guest.back();host.back();
+        check(!guest.requested&&!host.requested,"sair da LAN libera os dois locks");
     }
     public static void main(String[] args)throws Exception{
         System.setProperty("user.home",Files.createTempDirectory("smash-lan-loop").toString());

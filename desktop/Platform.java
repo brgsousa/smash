@@ -83,6 +83,8 @@ abstract class Platform {
     void setContentView(Surface view) { surface = view; }
     float controlDensity() { return 1f; }
     boolean supportsUpdates(){return false;}
+    void setLanLatencyMode(boolean enabled){}
+    boolean lanLatencyModeRequested(){return false;}
     boolean supportsExit(){return true;}
     void exitApplication(){exit();}
     void checkUpdates(){}

@@ -46,6 +46,8 @@ abstract class Platform {
     void setContentView(Surface panel){viewIOS=panel;}
     float controlDensity() { return 1f; }
     boolean supportsUpdates(){return false;}
+    void setLanLatencyMode(boolean enabled){}
+    boolean lanLatencyModeRequested(){return false;}
     boolean supportsExit(){return false;}
     void exitApplication(){}
     void checkUpdates(){}

@@ -4,7 +4,7 @@ Combate de robôs com visão de cima para Android 7.0 ou superior e Windows 10/1
 Treine contra a IA ou jogue com 2 a 4 pessoas na mesma rede local. Todos os dispositivos
 precisam usar a **mesma versão** do jogo.
 
-**Versão 3.5** · `versionCode 26` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+**Versão 3.6** · `versionCode 27` · `com.bruno.smash` · minSdk 24 · targetSdk 34
 
 ## Baixar para Android
 
@@ -12,7 +12,7 @@ Baixe o APK assinado na [página da versão mais recente](https://github.com/brg
 
 ## Jogar no Windows
 
-Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v3.5-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
+Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v3.6-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
 Mantenha `smash.jar` e `runtime` junto ao executável. O jogo inclui o Java,
 abre em janela redimensionável e aceita um jogador por computador.
 
@@ -72,25 +72,45 @@ Vitórias em rounds e treinos contra a IA não somam pontos.
 
 No treino DIFÍCIL, os bots tomam decisões mais rápidas, atacam com mais precisão e contornam as rodas de espinhos, antecipando sua inércia.
 
-## Latência no multiplayer (v3.5)
+## Latência no multiplayer (v3.6)
 
 O HUD mostra **FPS** (taxa de desenho da interface) e **PING** em milissegundos
-(ida e volta real de um pacote de verificação, incluindo espera de processamento).
-No host, **MAX** indica a maior medição recente entre convidados humanos; no
-treino, LOCAL 0 ms. O convidado também vê um aviso **ESTADO** quando o último
-snapshot recebido/aceito já tem idade perceptível; "--" indica ausência de medição recente.
-Latência alta com FPS normal sugere rede/host; FPS baixo mesmo com ping baixo
-sugere gargalo de renderização ou processamento local.
+(ida e volta de eco rápido, independente da fila da simulação no host). **HOST
++... ms** separa a espera de aplicação dos comandos recebidos pelo anfitrião.
+No host, **MAX** é o maior ping recente de um convidado humano; no treino,
+LOCAL 0 ms. O convidado também vê **ESTADO** quando a última amostra está
+atrasada. "--" indica ausência de medição recente.
+
+No Android, durante uma sessão LAN em primeiro plano, ambos os participantes
+solicitam o modo Wi-Fi de baixa latência (Android 10+, ou modo de alta
+performance no Android 7–9). O indicador WI-FI LL confirma que o pedido de
+bloqueio do rádio foi adquirido, não que o fabricante/roteador o suporta
+efetivamente. O bloqueio é liberado ao minimizar, desconectar ou fechar o
+jogo, evitando consumo de bateria fora da sessão. A permissão WAKE_LOCK
+serve apenas ao WifiLock nesta funcionalidade. O modo não força ativar o
+Wi-Fi, não altera as configurações do roteador e não elimina interferência
+ou filas na rede. [Documentação Android](https://developer.android.com/reference/android/net/wifi/WifiManager#WIFI_MODE_FULL_LOW_LATENCY).
+
+O FPS mede desenho; PING alto com HOST baixo aponta para a rede/dispositivos,
+enquanto HOST alto indica comandos esperando aplicação no computador
+anfitrião. Com todos na versão atual, os três números ajudam no diagnóstico.
 
 A versão reduz o atraso de jogabilidade sem mudar a autoridade do host:
 snapshots em 30 Hz com resíduo de tempo preservado, comandos alterados e
 poderes transmitidos no próximo tick (até 60 Hz), heartbeat de entrada a 30 Hz,
 sequências para impedir que pacotes fora de ordem restaurem movimento velho,
-codificação numérica compacta, menos sincronização de ranking durante a luta
-eliminação de tarefas desnecessárias na fila da interface e leitura UDP independente do desenho, com fila de no máximo quatro snapshots recentes. Velocidades
-autoritativas permitem prever apenas a posição visual por até 120 ms, inclusive
-a resposta ao joystick; colisões, poderes, dano e pontuação continuam definidos
-pelo host. Previsão tem limites, respeita contagem, atordoamento, paredes e
+codificação numérica compacta, menos sincronização de ranking durante a luta,
+eliminação de tarefas desnecessárias na fila da interface e leitura UDP independente do desenho, com fila de no máximo quatro snapshots recentes
+no cliente. Na 3.6 o leitor do host também é separado: responde ao ping sem
+competir com o desenho, agrupa as entradas recentes por cliente e aplica o
+direcional mais novo, mantendo ações únicas e rejeitando rounds antigos. Os
+sockets pedem classe de tráfego de baixa latência (melhor esforço, sem supor
+que o sistema ou roteador honrará essa prioridade).
+Velocidades autoritativas permitem prever visualmente por até 120 ms nos
+outros robôs e 160 ms na figura local, que mantém sua velocidade visual entre
+amostras e corrige suavemente a diferença. O deslocamento em relação ao estado
+real é limitado a 65 unidades. Colisões, poderes, dano e pontuação continuam
+definidos pelo host. Previsão respeita contagem, atordoamento, paredes e
 obstáculos e se corrige aos snapshots.
 
 Em uma simulação de deslocamento com RTT 60 ms e snapshots de 30 Hz,
@@ -98,7 +118,17 @@ o atraso visual médio equivalente caiu de 108,9 para 18,1 ms (teste
 `ClientVisualRegression`), não uma medição de Wi-Fi real. O teste de dois
 loops reais por UDP local verifica cadência, ping e entrega de direção
 (`LanLoopRegression`); `LatencyNetRegression` cobre estado, latência e
-reordenação e fila de snapshots sob contenção. Na sobrecarga extrema, somente os efeitos antigos dos snapshots descartados podem se perder; o estado mais recente prevalece. A melhoria final deve ser medida nos celulares dos jogadores.
+reordenação e fila de snapshots sob contenção. `HostLatencyRegression` trava
+o host e verifica eco UDP separado (9 ms), fila do comando (375 ms) e
+recuperação imediata da direção após liberar a trava. São testes artificiais,
+não medidas de aparelhos reais. Na sobrecarga extrema, somente os efeitos
+antigos dos snapshots descartados podem se perder; o estado mais recente
+prevalece. Em uma simulação de RTT 128 ms com fila de host de 20 ms, a própria figura
+começou a se mover visualmente cerca de 100 ms antes da aplicação real do
+comando no host, sem recuo perceptível no teste de direção contínua
+(`HighLatencyVisualRegression`). Isso não reduz o tempo de trânsito real
+nem antecipa dano/poderes. A melhoria de ping deve ser medida nos celulares
+dos jogadores.
 
 ## Atualizações no Android
 
@@ -159,7 +189,7 @@ Com JDK 21, se o D8 do Build Tools 34 falhar, use o Build Tools 36.1.0:
 ANDROID_BUILD_TOOLS_VERSION=36.1.0 bash ./build-manual.sh
 ```
 
-O script verifica a assinatura e gera `smash-v3.5.apk`
+O script verifica a assinatura e gera `smash-v3.6.apk`
 na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
 
 **Para manter o nickname e a pontuação**, atualize o jogo por cima da instalação
@@ -324,6 +354,7 @@ de Canvas usadas pelas telas compartilhadas. O lançador nativo fica em `desktop
 
 ## Histórico de versões
 
+- **v3.6** (versionCode 27, 27/12/2026) — Modo Wi-Fi de baixa latência Android durante LAN, eco UDP independente de desenho, fila de comandos no anfitrião limitada, métrica HOST separada e previsão local contínua.
 - **v3.5** (versionCode 26, 27/12/2026) — Ping no HUD, 30 Hz de snapshots, entrada imediata, serialização compacta, previsão visual limitada e melhorias no cliente LAN.
 - **v3.4** (versionCode 25, 27/12/2026) — Três músicas originais modernas em rotação sem repetição, novos sons e efeitos visuais de poderes, partículas limitadas e botão SAIR DO JOGO no menu (Android e Windows).
 - **v3.3** (versionCode 24, 27/12/2026) — Atualizador Android via GitHub Releases: consulta no menu, download confirmado, SHA-256, pacote, versão e certificado oficial verificados; instalação confirmada pelo sistema.
