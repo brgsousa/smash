@@ -73,13 +73,16 @@ public class DesktopRegression {
             click(.5,.5,1);
             render("lobby");
             Game room = (Game)get("game");
-            check(room.obstaclesEnabled && !room.powerupsEnabled && !room.fillBots,"padrão da sala LAN");
+            check(room.obstaclesEnabled && room.powerupsEnabled && !room.fillBots && !room.comboEnabled,"padrão da sala LAN");
             click(.17,.778,1);
-            check(!room.obstaclesEnabled && !room.powerupsEnabled,"desativar obstáculos");
+            check(!room.obstaclesEnabled && room.powerupsEnabled,"desativar obstáculos");
             click(.17,.778,1);
-            click(.5,.778,1);
-            click(.82,.778,1);
-            check(room.obstaclesEnabled && room.powerupsEnabled && room.fillBots,"opções independentes da sala LAN");
+            click(.38,.778,1);
+            check(!room.powerupsEnabled,"desativar power-ups");
+            click(.38,.778,1);
+            click(.62,.778,1);
+            click(.86,.778,1);
+            check(room.obstaclesEnabled && room.powerupsEnabled && room.fillBots && room.comboEnabled,"opções independentes da sala LAN");
             check(room.playerCount()==1,"bots não ocupam vagas no lobby");
             var netField = MainActivity.class.getDeclaredField("net");
             netField.setAccessible(true);
@@ -89,13 +92,13 @@ public class DesktopRegression {
             buttonField.setAccessible(true);
             java.util.List<?> lobbyButtons = (java.util.List<?>)buttonField.get(panel);
             check(!lobbyButtons.contains("obstaculos") && !lobbyButtons.contains("powerups")
-                && !lobbyButtons.contains("preencherBots"),"opções do host somente leitura para cliente");
+                && !lobbyButtons.contains("preencherBots") && !lobbyButtons.contains("combo"),"opções do host somente leitura para cliente");
             net.isHost=true;
             room.addPlayer("Convidado",3,false).ready=true;
             render("prontos");
             click(.5,.908,1);
             check(room.phase==Game.PH_COUNTDOWN && !room.obstacles.isEmpty(),"pular preparação");
-            check(room.playerCount()==4 && room.powerupsEnabled && room.players[2].ai && room.players[3].ai,
+            check(room.playerCount()==4 && room.powerupsEnabled && room.comboEnabled && room.players[2].ai && room.players[3].ai,
                 "preencher vagas ao começar");
             render("largada");
             app.back();
@@ -105,7 +108,7 @@ public class DesktopRegression {
             Game solo=(Game)get("game");
             click(.5,.908,1);
             check(solo.phase==Game.PH_LOBBY,"sem bots, multiplayer aguarda outro humano");
-            click(.82,.778,1);
+            click(.62,.778,1);
             render("lobby-solo-bots");
             click(.5,.908,1);
             check(solo.phase==Game.PH_COUNTDOWN && solo.playerCount()==4 && solo.connectedHumans()==1,
@@ -116,10 +119,13 @@ public class DesktopRegression {
             render("treino");
             check(get("trainDifficulty") == Game.BotDifficulty.MEDIUM, "médio padrão");
             check((boolean)get("trainObstacles"), "obstáculos ativos na entrada do treino");
-            check(!(boolean)get("trainPowerups"), "power-ups desligados no treino novo");
+            check((boolean)get("trainPowerups") && !(boolean)get("trainCombo"), "power-ups ligados, combo desligado no treino novo");
             click(.061,.661,1);
-            click(.50,.665,1);
-            click(.82,.665,1);
+            click(.38,.665,1);
+            click(.62,.665,1);
+            check(!(boolean)get("trainPowerups"),"power-ups podem ser desligados");
+            click(.62,.665,1);
+            click(.86,.665,1);
             check(!(boolean)get("trainObstacles") && (boolean)get("trainPowerups")
                 && get("trainDifficulty") == Game.BotDifficulty.MEDIUM,
                 "interruptor separado da dificuldade");
@@ -127,7 +133,7 @@ public class DesktopRegression {
             render("treino-facil");
             check(get("trainDifficulty") == Game.BotDifficulty.EASY && !(boolean)get("trainObstacles"),
                 "selecionar fácil sem alterar obstáculos");
-            click(.50,.665,1);
+            click(.38,.665,1);
             click(.844,.765,1);
             render("treino-dificil");
             click(.375,.35,1);
@@ -136,19 +142,20 @@ public class DesktopRegression {
             Game game=(Game)get("game");
             check(game.training && game.robots[0].type==1,"treino com martelo");
             check(game.playerCount()==3 && game.botDifficulty==Game.BotDifficulty.HARD
-                && game.obstaclesEnabled && !game.obstacles.isEmpty() && game.powerupsEnabled,"opções aplicadas ao treino");
+                && game.obstaclesEnabled && !game.obstacles.isEmpty() && game.powerupsEnabled && game.comboEnabled,"opções aplicadas ao treino");
             var rematch = MainActivity.class.getDeclaredMethod("rematchToLobby");
             rematch.setAccessible(true);
             rematch.invoke(app);
             render(null);
             check(get("trainDifficulty") == Game.BotDifficulty.HARD && (boolean)get("trainObstacles")
-                && (boolean)get("trainPowerups"), "revanche mantém opções");
-            click(.50,.665,1);
+                && (boolean)get("trainPowerups") && (boolean)get("trainCombo"), "revanche mantém opções");
+            click(.38,.665,1);
             click(.6165,.765,1);
+            click(.86,.665,1);
             render(null);
             click(.5,.905,1);
             game=(Game)get("game");
-            check(game.botDifficulty==Game.BotDifficulty.MEDIUM && game.obstacles.isEmpty(), "opções alteradas na revanche");
+            check(game.botDifficulty==Game.BotDifficulty.MEDIUM && game.obstacles.isEmpty() && !game.comboEnabled, "opções alteradas na revanche");
             render(null);
         }
         app.resumeGame();
@@ -204,7 +211,7 @@ public class DesktopRegression {
             render(null);
             click(.5,.73,1);
             render(null);
-            check((boolean)get("trainObstacles") && !(boolean)get("trainPowerups"), "nova sessão restaura opções");
+            check((boolean)get("trainObstacles") && (boolean)get("trainPowerups") && !(boolean)get("trainCombo"), "nova sessão restaura opções");
         }
         // Percorre a UI real e o ciclo de vida compartilhado com Android.
         Game practice;
@@ -246,6 +253,12 @@ public class DesktopRegression {
                 render("tres-poderes-"+type);
             }
             practice.robots[0].type=savedType;
+            app.controls(0,0,false,false,false,true);
+            check(!(boolean)get("pressP4"),"U bloqueado quando combo desligado");
+            practice.comboEnabled=true;
+            render("quatro-poderes");
+            key(KeyEvent.VK_U);
+            check((boolean)get("pressP4"),"U dispara combo quando ligado");
             key(KeyEvent.VK_L);
             check((boolean)get("pressP3") && !(boolean)get("pressP1") && !(boolean)get("pressP2"),"L ativa somente superpoder");
             practice.robots[0].cd1=2f;

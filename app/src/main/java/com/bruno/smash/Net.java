@@ -233,7 +233,7 @@ public class Net {
                                     && !game.matchId.isEmpty() && f[7].equals(game.matchId)) {
                                 enteredSlots.add(slot);
                                 game.setInput(slot, Float.parseFloat(f[3]), Float.parseFloat(f[4]),
-                                    f[5].equals("1"), f[6].equals("1"), f.length>8 && f[8].equals("1"));
+                                    f[5].equals("1"), f[6].equals("1"), f.length>8 && f[8].equals("1"), f.length>9 && f[9].equals("1"));
                             }
                             // cliente na arena mas host voltou ao lobby
                             // (revanche): devolve o lobby para ele acompanhar
@@ -403,7 +403,8 @@ public class Net {
             .append("|").append(game.matchId == null ? "" : game.matchId)
             .append(",").append(String.format(Locale.US, "%.2f", game.phaseTimer))
             .append(",").append(game.obstaclesEnabled ? 1 : 0)
-            .append(",").append(game.powerupsEnabled ? 1 : 0).append(",").append(game.fillBots ? 1 : 0);
+            .append(",").append(game.powerupsEnabled ? 1 : 0).append(",").append(game.fillBots ? 1 : 0)
+            .append(",").append(game.comboEnabled ? 1 : 0);
         for (int i = 0; i < Game.MAX_PLAYERS; i++) {
             Game.Player p = game.players[i];
             if (p == null) continue;
@@ -452,7 +453,7 @@ public class Net {
               .append(fmt(r.cd1)).append(",").append(fmt(r.cd2)).append(",")
               .append(r.shieldTime > 0 ? 1 : 0).append(",").append(r.stunTime > 0 ? 1 : 0).append(",")
               .append(r.sawTime > 0 ? 1 : 0).append(",").append(Math.round(r.hammerAge*1000)).append(",").append(fmt(r.pickupShield))
-              .append(",").append(Math.round(r.pickupShieldTime*1000)).append(",").append(fmt(r.cd3));
+              .append(",").append(Math.round(r.pickupShieldTime*1000)).append(",").append(fmt(r.cd3)).append(",").append(fmt(r.cd4));
         }
         sb.append("|");
         first = true;
@@ -483,7 +484,7 @@ public class Net {
               .append(",").append(Math.round(o.timer * 1000));
         sb.append("|").append(game.startedReady ? 1 : 0);
         sb.append("|").append(game.powerupsEnabled ? 1 : 0).append(",").append(game.fillBots ? 1 : 0)
-            .append(",").append(game.rankedMatch ? 1 : 0);
+            .append(",").append(game.rankedMatch ? 1 : 0).append(",").append(game.comboEnabled ? 1 : 0);
         sb.append("|");
         first = true;
         for (Game.Powerup item : game.powerups) {
@@ -645,7 +646,7 @@ public class Net {
     }
 
     private boolean parseLobby(String[] f) {
-        // LOBBY|phase|seq|matchId,timer,obstaculos;slot,nome,tipo,pronto,ia,vitorias,conectado,idCelular,pontosTotal;...
+        // LOBBY|phase|seq|matchId,timer,obstaculos,powerups,bots,combo;slot,nome,tipo,pronto,ia,vitorias,conectado,idCelular,pontosTotal;...
         if (f.length < 5 || !acceptSeq(parseLong(f[3]))) return false;
         game.phase = parseInt(f[2]);
         String[] head = f[4].split(";", -1);
@@ -656,6 +657,7 @@ public class Net {
             game.obstaclesEnabled = cab.length > 2 && cab[2].equals("1");
             game.powerupsEnabled = cab.length > 3 && cab[3].equals("1");
             game.fillBots = cab.length > 4 && cab[4].equals("1");
+            game.comboEnabled = cab.length > 5 && cab[5].equals("1");
         }
         boolean[] seen = new boolean[Game.MAX_PLAYERS];
         for (int i = 1; i < head.length; i++) {
@@ -690,6 +692,14 @@ public class Net {
         game.phaseTimer = parseFloat(f[4]);
         game.roundWinner = parseInt(f[5]);
         game.champion = parseInt(f[6]);
+        game.comboEnabled = false;
+        if (f.length > 16) {
+            String[] options=f[16].split(",",-1);
+            game.powerupsEnabled=options.length>0 && options[0].equals("1");
+            game.fillBots=options.length>1 && options[1].equals("1");
+            game.rankedMatch=options.length>2 && options[2].equals("1");
+            game.comboEnabled=options.length>3 && options[3].equals("1");
+        }
         if (f.length > 18) {
             boolean[] bots = new boolean[Game.MAX_PLAYERS];
             if (!f[18].isEmpty()) for (String entry : f[18].split(";", -1)) {
@@ -732,8 +742,10 @@ public class Net {
                 r.pickupShield = c.length > 14 ? Math.max(0,parseFloat(c[14])) : 0f;
                 r.pickupShieldTime = c.length > 15 ? Math.max(0,parseInt(c[15])/1000f) : 0f;
                 float superCd = c.length > 16 ? Math.max(0,parseFloat(c[16])) : 0f;
-                if(r.type==2 && superCd>r.cd3+1){r.rx=r.x;r.ry=r.y;r.rangle=r.angle;}
+                float comboCd=game.comboEnabled && c.length>17?Math.max(0,parseFloat(c[17])):0f;
+                if(r.type==2 && (superCd>r.cd3+1 || comboCd>r.cd4+1)){r.rx=r.x;r.ry=r.y;r.rangle=r.angle;}
                 r.cd3=superCd;
+                r.cd4=comboCd;
             }
         }
         for (int i = 0; i < Game.MAX_PLAYERS; i++) if (!seen[i]) game.robots[i] = null;
@@ -762,7 +774,7 @@ public class Net {
             for (String es : f[11].split(";", -1)) {
                 String[] c = es.split(",", -1);
                 if (c.length < 5) continue;
-                if (game.events.size() < 120)
+                if (game.events.size() < 120 && (game.comboEnabled || parseInt(c[0]) != Game.EV_COMBO))
                     game.events.add(new Game.Event(parseInt(c[0]), parseFloat(c[1]), parseFloat(c[2]),
                         parseFloat(c[3]), parseInt(c[4])));
             }
@@ -778,12 +790,6 @@ public class Net {
             Game.Obstacle o = new Game.Obstacle(parseInt(fields[0]), parseInt(fields[1]), parseInt(fields[2]));
             o.timer = parseInt(fields[3]) / 1000f;
             game.obstacles.add(o);
-        }
-        if (f.length > 16) {
-            String[] options=f[16].split(",",-1);
-            game.powerupsEnabled=options.length>0 && options[0].equals("1");
-            game.fillBots=options.length>1 && options[1].equals("1");
-            game.rankedMatch=options.length>2 && options[2].equals("1");
         }
         game.powerups.clear();
         if(game.powerupsEnabled && f.length>17 && !f[17].isEmpty()) {
@@ -849,13 +855,16 @@ public class Net {
         sendInput(jx,jy,p1,p2,false);
     }
     public void sendInput(float jx, float jy, boolean p1, boolean p2, boolean p3) {
+        sendInput(jx,jy,p1,p2,p3,false);
+    }
+    public void sendInput(float jx,float jy,boolean p1,boolean p2,boolean p3,boolean p4) {
         if (isHost || socket == null || mySlot < 0 || hostAddr == null) return;
         // o ID da partida no INPUT é o ACK de entrada: o host sabe que
         // este celular já está na arena desta partida (v1.5)
         send(socket, MAGIC + "|INPUT|" + mySlot + "|"
             + String.format(Locale.US, "%.2f", jx) + "|" + String.format(Locale.US, "%.2f", jy)
             + "|" + (p1 ? 1 : 0) + "|" + (p2 ? 1 : 0)
-            + "|" + (game.matchId == null ? "" : game.matchId) + "|" + (p3?1:0), hostAddr, hostPort);
+            + "|" + (game.matchId == null ? "" : game.matchId) + "|" + (p3?1:0) + "|" + (p4&&game.comboEnabled?1:0), hostAddr, hostPort);
     }
 
     /** ACK explícito ao entrar na arena (o INPUT periódico reforça). */
