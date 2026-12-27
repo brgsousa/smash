@@ -4,7 +4,7 @@ Combate de robôs com visão de cima para Android 7.0 ou superior e Windows 10/1
 Treine contra a IA ou jogue com 2 a 4 pessoas na mesma rede local. Todos os dispositivos
 precisam usar a **mesma versão** do jogo.
 
-**Versão 3.1** · `versionCode 22` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+**Versão 3.2** · `versionCode 23` · `com.bruno.smash` · minSdk 24 · targetSdk 34
 
 ## Baixar para Android
 
@@ -12,7 +12,7 @@ Baixe o APK assinado na [página da versão mais recente](https://github.com/brg
 
 ## Jogar no Windows
 
-Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v3.1-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
+Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v3.2-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
 Mantenha `smash.jar` e `runtime` junto ao executável. O jogo inclui o Java,
 abre em janela redimensionável e aceita um jogador por computador.
 
@@ -40,12 +40,12 @@ PC e celular têm identidades distintas na mesma classificação.
    PROCURAR e a lista mostra as salas encontradas (nome do host, jogadores, versão).
    Versão diferente é recusada com mensagem nos dois lados. Máximo de 4 jogadores.
 3. **Lobby** — Cada jogador escolhe um robô e os convidados tocam em PRONTO.
-   O host pode desligar os **obstáculos** (ligados por padrão), ativar **power-ups** ou preencher vagas vazias com bots ao iniciar.
+   O host pode desligar **obstáculos** e **power-ups** (ambos ligados por padrão), preencher vagas com bots e ativar o **COMBO** (desligado por padrão).
    Esse botão confirma o host. Se todos já estiverem prontos, a contagem começa
    imediatamente com o aviso **TODOS PRONTOS!**. Caso contrário, há até 15 s
    para aceitar. Trocar de robô durante a preparação exige novo aceite.
    O host pode cancelar a preparação. Ao fim do prazo, todos entram com o robô escolhido.
-   No **treino**, escolha de 1 a 3 bots, ligue ou desligue os obstáculos e selecione
+   No **treino**, escolha de 1 a 3 bots, ligue ou desligue obstáculos, power-ups e COMBO e selecione
    FÁCIL, MÉDIO (IA da v1.8, padrão) ou DIFÍCIL. As opções ficam mantidas nas revanches.
 4. **Partida** — Na melhor de 3, quem vence os dois primeiros rounds é campeão
    por **2 a 0**. Se ficar 1 a 1, a partida segue para o terceiro round.
@@ -53,7 +53,7 @@ PC e celular têm identidades distintas na mesma classificação.
    extras. O último sobrevivente vence o round. Se todos explodirem juntos,
    o round termina empatado e ninguém pontua.
 5. **Controles**: joystick virtual à esquerda (arraste para dirigir); três botões de
-   poder à direita, com recarga (cooldown) visível. Durante a contagem, o direcional já pode ser mantido na direção desejada. Os robôs ficam imóveis e os poderes bloqueados até o início da luta. Bater nos outros tira vida conforme
+   poder à direita, com recarga (cooldown) visível. Se o COMBO estiver ativado, aparece um quarto botão, roxo, que aciona os três poderes com sua própria recarga de 26 s; no PC, use U. Em telas grandes, o joystick e os botões ficam proporcionalmente menores. Durante a contagem, o direcional já pode ser mantido na direção desejada. Os robôs ficam imóveis e os poderes bloqueados até o início da luta. Bater nos outros tira vida conforme
    a velocidade/massa — explodiu, está fora do round.
 
 Cada partida iniciada com pelo menos dois humanos conectados e vencida por um humano vale **1 ponto** na tabela de **PONTUAÇÃO**.
@@ -107,7 +107,7 @@ Com JDK 21, se o D8 do Build Tools 34 falhar, use o Build Tools 36.1.0:
 ANDROID_BUILD_TOOLS_VERSION=36.1.0 bash ./build-manual.sh
 ```
 
-O script verifica a assinatura e gera `smash-v3.1.apk`
+O script verifica a assinatura e gera `smash-v3.2.apk`
 na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
 
 **Para manter o nickname e a pontuação**, atualize o jogo por cima da instalação
@@ -247,6 +247,7 @@ de Canvas usadas pelas telas compartilhadas. O lançador nativo fica em `desktop
 
 ## Histórico de versões
 
+- **v3.2** (versionCode 23, 27/12/2026) — Controles compactos em telas grandes/alta resolução, power-ups ativados por padrão e COMBO opcional (desligado por padrão) no treino e multiplayer; quando habilitado, recarga independente de 26 s para todos os participantes.
 - **v3.1** (versionCode 22, 27/12/2026) — Materiais procedurais com normal e roughness, iluminação golden hour, sombras suaves, AO/SSS aproximados, reflexos planares/ambiente, neblina de altura, bloom, motion blur localizado, ACES e resolução adaptativa.
 - **v3.0** (versionCode 21, 27/12/2026) — Removido o COMBO; permanecem três poderes individuais. Direcional liberado durante a contagem, com movimento e poderes bloqueados até a largada.
 - **v2.9** (versionCode 20, 26/12/2026) — O COMBO recarrega de forma independente; não consome os outros poderes e preserva os tempos restantes.

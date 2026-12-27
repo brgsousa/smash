@@ -56,6 +56,7 @@ abstract class Platform extends Activity {
         root.addView(view,new FrameLayout.LayoutParams(-1,-1));
         super.setContentView(root);
     }
+    float controlDensity() { return getResources().getDisplayMetrics().density; }
     boolean drawArena3D(ArenaScene scene) {
         return arenaGL!=null && arenaGL.submit(scene);
     }
