@@ -442,6 +442,7 @@ public class MainActivity extends Platform implements Net.Listener {
 
     private void startDiagnostic(boolean host) {
         stopDiagnostic();
+        diagnostic.reset();
         diagnosticError="";
         lastDiagnostic=null;
         try{
@@ -453,7 +454,7 @@ public class MainActivity extends Platform implements Net.Listener {
             setLanLatencyMode(!backgrounded&&diagnosticLowLatency);
             screen=Screen.DIAGNOSTIC;
         }catch(Exception e){
-            diagnosticError=e.getMessage()==null?"Não foi possível iniciar o teste.":e.getMessage();
+            diagnosticError=(host?"Servidor: ":"Cliente: ")+NetworkDiagnostic.errorDetail(e);
             setLanLatencyMode(false);
             screen=Screen.DIAGNOSTIC;
         }
@@ -1525,6 +1526,10 @@ public class MainActivity extends Platform implements Net.Listener {
             if(err!=null&&!err.isEmpty())status=err;
             String lock=running&&lanLatencyModeRequested()?"  •  WI-FI LL ✓":"";
             uiLabel(c,status+lock,w*.5f,h*.406f,h*.033f,w*.90f,err!=null&&!err.isEmpty()?UI_ORANGE:UI_INK,Paint.Align.CENTER,true);
+            // Se o sistema devolver mensagem longa, o detalhe continua acessível
+            // sem depender do rótulo curto que pode ser truncado pela largura.
+            if(err!=null&&!err.isEmpty())
+                button(c,"diagError","DETALHES DO ERRO",w*.80f,h*.94f,w*.30f,h*.078f,0xFF7A3A2E,true);
             int pingColor=d.avgMs<0?UI_MUTED:d.avgMs<40?UI_TEAL:d.avgMs<100?0xFFFFCB5D:UI_ORANGE;
             diagMetric(c,w,h,0,0,"RTT MÉDIO",ms(d.avgMs),pingColor);
             diagMetric(c,w,h,1,0,"RTT P95",ms(d.p95Ms),UI_INK);
@@ -1536,7 +1541,7 @@ public class MainActivity extends Platform implements Net.Listener {
             uiLabel(c,"RTT atual: "+ms(d.rttMs)+"   •   Último pacote: "+(d.ageMs<0?"—":d.ageMs+" ms")+(d.host?"   •   Intervalo no host: "+ms(d.hostGapMs):""),w*.50f,h*.835f,h*.029f,w*.90f,UI_MUTED,Paint.Align.CENTER,false);
             uiLabel(c,(d.host?"Host: "+d.hostReceived+" recebidos / "+d.hostEchoed+" ecos   •   ":"")+"UDP 30 Hz, sem partida nem renderização 3D",w*.50f,h*.875f,h*.028f,w*.90f,UI_MUTED,Paint.Align.CENTER,false);
             button(c,"backDiagnostic","‹  CONFIGURAÇÕES",w*.16f,h*.939f,w*.255f,h*.078f,0xFF444B5A,true);
-            uiLabel(c,"Compare ON/OFF em ambos os aparelhos por 30–60 s.",w*.963f,h*.951f,h*.03f,w*.65f,UI_TEAL,Paint.Align.RIGHT,false);
+            if(err==null||err.isEmpty())uiLabel(c,"Compare ON/OFF em ambos os aparelhos por 30–60 s.",w*.963f,h*.951f,h*.03f,w*.65f,UI_TEAL,Paint.Align.RIGHT,false);
         }
         private void drawDiagnosticAddress(Canvas c,int w,int h){
             menuBackground(c,w,h);
@@ -2940,6 +2945,9 @@ public class MainActivity extends Platform implements Net.Listener {
                 case "diagHost": if(screen==Screen.DIAGNOSTIC){startDiagnostic(true);}break;
                 case "diagClient": if(screen==Screen.DIAGNOSTIC){screen=Screen.DIAG_ADDRESS;diagnosticError="";}break;
                 case "diagStop": if(screen==Screen.DIAGNOSTIC){stopDiagnostic();}break;
+                case "diagError":
+                    if(screen==Screen.DIAGNOSTIC)toast(!diagnosticError.isEmpty()?diagnosticError:diagnostic.snapshot().error);
+                    break;
                 case "diagWifi":
                     if(screen==Screen.DIAGNOSTIC&&!diagnostic.snapshot().running){
                         diagnosticLowLatency=!diagnosticLowLatency;

@@ -32,6 +32,10 @@ public final class SettingsRegression extends DesktopRegression {
             render(null);
             click(.5,.245,1);render("diagnostic-keypad");
             click(.5,.94,1);
+            click(.32,.394,1);render(null);click(.84,.94,1);render("diagnostic-invalid-ip");
+            check(!d.snapshot().running&&d.snapshot().sent==0&&d.snapshot().elapsedMs==0
+                    &&((String)get("diagnosticError")).contains("IPv4"),"IP inválido não mostra estatísticas antigas");
+            click(.5,.245,1);render(null);click(.5,.94,1);
             for(int i: new int[]{0,1,6,9,10,9,10,9,0}){
                 click(.32+(i%3)*.18,.394+(i/3)*.125,1);
             }
