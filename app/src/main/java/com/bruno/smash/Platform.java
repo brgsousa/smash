@@ -30,6 +30,7 @@ abstract class Platform extends Activity {
     static final boolean DESKTOP = false;
     SharedPreferences prefs;
     private ArenaGL arenaGL;
+    private boolean advancedGraphicsRequested=true;
     private AppUpdater updater;
     private WifiManager.WifiLock lanWifiLock;
     final Handler ui = new Handler(Looper.getMainLooper());
@@ -89,11 +90,16 @@ abstract class Platform extends Activity {
             ActivityManager am=(ActivityManager)getSystemService(ACTIVITY_SERVICE);
             if(am!=null && am.getDeviceConfigurationInfo().reqGlEsVersion>=0x20000) {
                 arenaGL=new ArenaGL(this);
+                arenaGL.setAdvancedGraphics(advancedGraphicsRequested);
                 root.addView(arenaGL,new FrameLayout.LayoutParams(-1,-1));
             }
         }catch(RuntimeException unavailable) { arenaGL=null; }
         root.addView(view,new FrameLayout.LayoutParams(-1,-1));
         super.setContentView(root);
+    }
+    void setAdvancedGraphics(boolean advanced){
+        advancedGraphicsRequested=advanced;
+        if(arenaGL!=null)arenaGL.setAdvancedGraphics(advanced);
     }
     float controlDensity() { return getResources().getDisplayMetrics().density; }
     boolean drawArena3D(ArenaScene scene) {

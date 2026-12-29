@@ -17,13 +17,20 @@ import java.util.UUID;
 
 /** S.M.A.S.H. — briga de robôs em arena, multiplayer na rede local (LAN). */
 public class MainActivity extends Platform implements Net.Listener {
-    private enum Screen { MENU, SCAN, LOBBY, TRAIN_SETUP, GAME, SCORE }
+    private enum Screen { MENU, SETTINGS, DIAGNOSTIC, DIAG_ADDRESS, SCAN, LOBBY, TRAIN_SETUP, GAME, SCORE }
 
     private Game game;
     private Net net;
     private Audio audio;
     private GameView view;
     private Screen screen = Screen.MENU;
+    private int musicVolume = 100, effectsVolume = 100;
+    private boolean advancedGraphics = true;
+    private boolean diagnosticLowLatency = true;
+    private final NetworkDiagnostic diagnostic = new NetworkDiagnostic();
+    private NetworkDiagnostic.Snapshot lastDiagnostic;
+    private String diagnosticAddress = "";
+    private String diagnosticError = "";
     private String playerName = "Jogador";
     /** ID único de instalação deste celular (UUID gerado na primeira abertura
      *  desta função e guardado internamente). Identifica o jogador na tabela
@@ -76,8 +83,15 @@ public class MainActivity extends Platform implements Net.Listener {
         net.setMyDeviceId(myId);
         audio = new Audio(this);
         audio.muted = prefs.getBoolean("mudo", false);
+        musicVolume = Math.max(0, Math.min(100, prefs.getInt("volume_musica",100)));
+        effectsVolume = Math.max(0, Math.min(100, prefs.getInt("volume_efeitos",100)));
+        advancedGraphics = prefs.getBoolean("graficos_avancados",true);
+        diagnosticAddress = prefs.getString("ip_teste_rede","");
+        audio.setMusicVolume(musicVolume/100f);
+        audio.setEffectsVolume(effectsVolume/100f);
         view = new GameView(this);
         setContentView(view);
+        setAdvancedGraphics(advancedGraphics);
 
         if (Nickname.devePedir(prefs.getBoolean("nome_escolhido", false)))
             ui.postDelayed(this::pedirNicknamePrimeiraVez, DESKTOP ? 0 : 400);
@@ -120,6 +134,8 @@ public class MainActivity extends Platform implements Net.Listener {
     @Override void pauseGame() {
         synchronized (stateLock) {
             backgrounded = true;
+            if(view!=null)view.sliderPointer=-1;
+            stopDiagnostic();
             setLanLatencyMode(false);
             if (canPauseTraining()) setTrainingPaused(true);
             audio.pauseMusic();
@@ -151,12 +167,15 @@ public class MainActivity extends Platform implements Net.Listener {
     }
     @Override void closeGame() {
         loopRunning = false;
-        synchronized (stateLock) { setLanLatencyMode(false); net.stop(); audio.release(); }
+        synchronized (stateLock) { stopDiagnostic(); setLanLatencyMode(false); net.stop(); audio.release(); }
     }
 
     @Override boolean back() {
         synchronized (stateLock) {
             if (screen == Screen.MENU) return false;
+            if(screen==Screen.DIAG_ADDRESS){screen=Screen.DIAGNOSTIC;return true;}
+            if(screen==Screen.DIAGNOSTIC){stopDiagnostic();screen=Screen.SETTINGS;updateMenuEntered();return true;}
+            if(screen==Screen.SETTINGS){view.sliderPointer=-1;screen=Screen.MENU;return true;}
             leaveToMenu();
             return true;
         }
@@ -392,10 +411,56 @@ public class MainActivity extends Platform implements Net.Listener {
     }
 
     boolean updateMenuAvailable(){
-        synchronized(stateLock){return screen==Screen.MENU&&!backgrounded&&prefs.getBoolean("nome_escolhido",false);}
+        synchronized(stateLock){return screen==Screen.SETTINGS&&!backgrounded&&prefs.getBoolean("nome_escolhido",false);}
+    }
+
+    private void changeVolume(boolean music, int value) {
+        int v=Math.max(0,Math.min(100,value));
+        if(music){
+            if(v==musicVolume)return;
+            musicVolume=v;audio.setMusicVolume(v/100f);
+            prefs.edit().putInt("volume_musica",v).apply();
+        }else{
+            if(v==effectsVolume)return;
+            effectsVolume=v;audio.setEffectsVolume(v/100f);
+            prefs.edit().putInt("volume_efeitos",v).apply();
+        }
+    }
+
+    private void chooseGraphics(boolean advanced) {
+        advancedGraphics=advanced;
+        setAdvancedGraphics(advanced);
+        prefs.edit().putBoolean("graficos_avancados",advanced).apply();
+    }
+
+    private void stopDiagnostic(){
+        NetworkDiagnostic.Snapshot snap=diagnostic.snapshot();
+        if(snap.running)lastDiagnostic=snap;
+        diagnostic.close();
+        if(screen==Screen.DIAGNOSTIC||screen==Screen.DIAG_ADDRESS)setLanLatencyMode(false);
+    }
+
+    private void startDiagnostic(boolean host) {
+        stopDiagnostic();
+        diagnosticError="";
+        lastDiagnostic=null;
+        try{
+            if(host)diagnostic.startHost();
+            else{
+                diagnostic.startClient(diagnosticAddress);
+                prefs.edit().putString("ip_teste_rede",diagnosticAddress).apply();
+            }
+            setLanLatencyMode(!backgrounded&&diagnosticLowLatency);
+            screen=Screen.DIAGNOSTIC;
+        }catch(Exception e){
+            diagnosticError=e.getMessage()==null?"Não foi possível iniciar o teste.":e.getMessage();
+            setLanLatencyMode(false);
+            screen=Screen.DIAGNOSTIC;
+        }
     }
 
     private void leaveToMenu() {
+        stopDiagnostic();
         resetGame();
         screen = Screen.MENU;
         audio.setMusicIntensity(false);
@@ -978,7 +1043,8 @@ public class MainActivity extends Platform implements Net.Listener {
             for(int i=0;i<boostFx.length;i++)boostFx[i]=Math.max(0,boostFx[i]-dt);
             // Hysteresis avoids oscillation between quality modes. Keep the
             // important rings and beams, reduce density if rendering slows.
-            if(screen==Screen.GAME&&fpsDisplay>0){
+            if(!advancedGraphics){lowFxDetail=true;slowFxTime=fastFxTime=0;}
+            else if(screen==Screen.GAME&&fpsDisplay>0){
                 if(fpsDisplay<40){slowFxTime+=dt;fastFxTime=0;}
                 else if(fpsDisplay>=50){fastFxTime+=dt;slowFxTime=0;}
                 else {slowFxTime=0;fastFxTime=0;}
@@ -1069,7 +1135,7 @@ public class MainActivity extends Platform implements Net.Listener {
             }
         }
 
-        private int particleBudget(){return lowFxDetail?180:FX_PARTICLE_LIMIT;}
+        private int particleBudget(){return !advancedGraphics?120:lowFxDetail?180:FX_PARTICLE_LIMIT;}
         private Particle particle(float x,float y,float vx,float vy,float life,float size,int color,int kind){
             if(particles.size()>=particleBudget())return null;
             Particle p=recycledParticles.isEmpty()?new Particle():recycledParticles.remove(recycledParticles.size()-1);
@@ -1139,6 +1205,9 @@ public class MainActivity extends Platform implements Net.Listener {
                 if (w == 0 || h == 0) return;
                 switch (screen) {
                     case MENU: drawMenu(canvas, w, h); break;
+                    case SETTINGS: drawSettings(canvas,w,h); break;
+                    case DIAGNOSTIC: drawDiagnostic(canvas,w,h); break;
+                    case DIAG_ADDRESS: drawDiagnosticAddress(canvas,w,h); break;
                     case SCAN: drawScan(canvas, w, h); break;
                     case LOBBY: drawLobby(canvas, w, h, false); break;
                     case TRAIN_SETUP: drawLobby(canvas, w, h, true); break;
@@ -1331,8 +1400,7 @@ public class MainActivity extends Platform implements Net.Listener {
         }
 
         private String displayedIp() {
-            if (!DESKTOP) return Net.localIp();
-            // No PC, evite enumerar as interfaces de rede a cada quadro.
+            // Evita enumerar interfaces de rede a cada quadro, inclusive no Android.
             long now = System.nanoTime();
             if (displayedIp == null || now - ipUpdatedAt >= 1_000_000_000L) {
                 displayedIp = Net.localIp();
@@ -1381,17 +1449,106 @@ public class MainActivity extends Platform implements Net.Listener {
             button(c,"procurar","ENTRAR EM PARTIDA NA REDE",mid,h*.615f,bw,bh,0xFF1E6FB8,true);
             button(c,"treino","CENTRO DE TREINAMENTO  /  IA",mid,h*.730f,bw,bh,0xFF2E8B4F,true);
             button(c,"pontuacao","RANKING  /  "+score.winsOf(myId)+" VITÓRIAS",mid,h*.845f,bw,bh,0xFF8A6D1F,true);
-            if(supportsUpdates() && supportsExit()){
-                // O rodapé tem três ações independentes; não esconde a versão.
-                button(c,"mudo",audio.muted ? "SOM: OFF" : "SOM: ON",w*.090f,h*.951f,w*.15f,bh*.65f,0xFF444B5A,true);
-                button(c,"atualizacoes","ATUALIZAÇÕES",w*.275f,h*.951f,w*.195f,bh*.65f,0xFF245D60,true);
-                button(c,"sairapp","SAIR DO JOGO",w*.465f,h*.951f,w*.165f,bh*.65f,0xFF733D44,true);
-                uiLabel(c,"v"+Game.VERSION+"  /  IP "+displayedIp()+"   •   MESMA WI-FI E VERSÃO",w*.963f,h*.965f,h*.027f,w*.405f,UI_MUTED,Paint.Align.RIGHT,false);
-            }else{
-                button(c,"mudo",audio.muted ? "SOM: OFF" : "SOM: ON",w*.115f,h*.951f,w*.20f,bh*.65f,0xFF444B5A,true);
-                if(supportsExit())button(c,"sairapp","SAIR DO JOGO",w*.353f,h*.951f,w*.235f,bh*.65f,0xFF733D44,true);
-                uiLabel(c,"v"+Game.VERSION+"  /  IP "+displayedIp()+"   •   MESMA WI-FI E VERSÃO",w*.963f,h*.965f,h*.027f,supportsExit()?w*.46f:w*.70f,UI_MUTED,Paint.Align.RIGHT,false);
-            }
+            button(c,"mudo",audio.muted ? "SOM: OFF" : "SOM: ON",w*.090f,h*.951f,w*.15f,bh*.65f,0xFF444B5A,true);
+            button(c,"config","CONFIGURAÇÕES",w*.275f,h*.951f,w*.195f,bh*.65f,0xFF245D60,true);
+            if(supportsExit())button(c,"sairapp","SAIR DO JOGO",w*.465f,h*.951f,w*.165f,bh*.65f,0xFF733D44,true);
+            uiLabel(c,"v"+Game.VERSION+"  /  IP "+displayedIp()+"   •   MESMA WI-FI E VERSÃO",w*.963f,h*.965f,h*.027f,w*.405f,UI_MUTED,Paint.Align.RIGHT,false);
+        }
+
+        private final RectF musicSlider=new RectF(), effectsSlider=new RectF();
+        private int sliderPointer=-1;
+        private float sliderSpan;
+        private boolean sliderMusic;
+        private void volumeSlider(Canvas c, int w,int h,float y,String name,int val,boolean music){
+            float l=w*.07f,r=w*.457f;
+            uiLabel(c,name,l,y,h*.043f,r-l,UI_INK,Paint.Align.LEFT,true);
+            uiLabel(c,val+"%",r,y,h*.043f,w*.12f,UI_TEAL,Paint.Align.RIGHT,true);
+            RectF slider=music?musicSlider:effectsSlider;
+            slider.set(l+h*.12f,y+h*.035f,r-h*.12f,y+h*.145f);
+            float cy=slider.centerY();
+            float start=l+h*.12f;sliderSpan=r-l-h*.24f;
+            uiBar(c,start,cy-h*.009f,sliderSpan,h*.018f,val/100f,UI_TEAL);
+            paint.setShader(null);paint.setStyle(Paint.Style.FILL);paint.setColor(UI_TEAL);
+            c.drawCircle(start+sliderSpan*val/100f,cy,h*.028f,paint);
+            button(c,music?"music-":"effects-","−",l+h*.048f,cy,h*.092f,h*.092f,0xFF245D60,true);
+            button(c,music?"music+":"effects+","+",r-h*.048f,cy,h*.092f,h*.092f,0xFF245D60,true);
+        }
+        private void sliderAt(float x,boolean music){
+            RectF r=music?musicSlider:effectsSlider;
+            changeVolume(music,Math.round(100*Math.max(0,Math.min(1,(x-r.centerX()+sliderSpan/2)/Math.max(1,sliderSpan)))));
+        }
+
+        private void drawSettings(Canvas c,int w,int h){
+            menuBackground(c,w,h);
+            menuHeading(c,w,h,"CONFIGURAÇÕES","Personalize seu Smash. Preferências salvas neste aparelho.",UI_INK);
+            float m=w*.034f;
+            uiPanel(c,new RectF(m,h*.20f,w*.49f,h*.835f),h*.019f,h*.0028f,UI_PANEL,UI_EDGE);
+            uiPanel(c,new RectF(w*.51f,h*.20f,w-m,h*.835f),h*.019f,h*.0028f,UI_PANEL,UI_EDGE);
+            uiLabel(c,"01  /  ÁUDIO",w*.07f,h*.26f,h*.031f,w*.38f,UI_TEAL,Paint.Align.LEFT,true);
+            volumeSlider(c,w,h,h*.342f,"Música",musicVolume,true);
+            volumeSlider(c,w,h,h*.557f,"Efeitos sonoros",effectsVolume,false);
+            button(c,"mudo",audio.muted?"SOM GERAL: DESLIGADO":"SOM GERAL: LIGADO",w*.263f,h*.767f,w*.386f,h*.079f,audio.muted?0xFF444B5A:0xFF24744A,true);
+            uiLabel(c,"02  /  GRÁFICOS",w*.545f,h*.26f,h*.031f,w*.38f,UI_TEAL,Paint.Align.LEFT,true);
+            button(c,"graphicsSimple","SIMPLES",w*.643f,h*.365f,w*.196f,h*.105f,advancedGraphics?0xFF444B5A:0xFF24744A,true);
+            button(c,"graphicsAdvanced","AVANÇADOS",w*.847f,h*.365f,w*.196f,h*.105f,advancedGraphics?0xFF24744A:0xFF444B5A,true);
+            uiLabel(c,advancedGraphics?"Qualidade completa • iluminação e efeitos":"Mais leve • 3D com menos efeitos",w*.745f,h*.457f,h*.032f,w*.402f,UI_MUTED,Paint.Align.CENTER,false);
+            uiLine(c,w*.545f,h*.495f,w*.945f,h*.495f,h*.002f,UI_EDGE);
+            uiLabel(c,"03  /  SISTEMA",w*.545f,h*.553f,h*.030f,w*.38f,UI_TEAL,Paint.Align.LEFT,true);
+            button(c,"diagnostic","DIAGNÓSTICO DE REDE  ›",w*.745f,h*.625f,w*.40f,h*.09f,0xFF245D60,true);
+            if(supportsUpdates())button(c,"atualizacoes","VERIFICAR ATUALIZAÇÕES",w*.745f,h*.748f,w*.40f,h*.09f,0xFF245D60,true);
+            else uiLabel(c,"Versão instalada: "+Game.VERSION,w*.745f,h*.751f,h*.034f,w*.40f,UI_MUTED,Paint.Align.CENTER,false);
+            button(c,"backSettings","‹  VOLTAR",w*.15f,h*.929f,w*.22f,h*.088f,0xFF444B5A,true);
+            uiLabel(c,"SMASH  /  v"+Game.VERSION,w*.963f,h*.942f,h*.03f,w*.38f,UI_MUTED,Paint.Align.RIGHT,true);
+        }
+
+        private String ms(double n){return n<0||!Double.isFinite(n)?"—":String.format(Locale.US,"%.1f ms",n);}
+        private void diagMetric(Canvas c,int w,int h,int col,int row,String name,String value,int color){
+            float l=w*(.047f+col*.303f),t=h*(.425f+row*.163f);
+            uiPanel(c,new RectF(l,t,l+w*.292f,t+h*.149f),h*.016f,h*.002f,0xF0162933,UI_EDGE);
+            uiLabel(c,name,l+w*.014f,t+h*.04f,h*.026f,w*.26f,UI_MUTED,Paint.Align.LEFT,true);
+            uiLabel(c,value,l+w*.014f,t+h*.112f,h*.056f,w*.26f,color,Paint.Align.LEFT,true);
+        }
+        private void drawDiagnostic(Canvas c,int w,int h){
+            menuBackground(c,w,h);
+            menuHeading(c,w,h,"DIAGNÓSTICO LAN","No mesmo Wi-Fi: inicie o servidor em um aparelho e o cliente no outro.",UI_INK);
+            NetworkDiagnostic.Snapshot current=diagnostic.snapshot();
+            boolean running=current.running;
+            if(!running&&lanLatencyModeRequested())setLanLatencyMode(false);
+            NetworkDiagnostic.Snapshot d=running?current:lastDiagnostic!=null?lastDiagnostic:current;
+            button(c,"diagHost","INICIAR SERVIDOR",w*.185f,h*.245f,w*.275f,h*.09f,0xFF24744A,!running);
+            button(c,"diagClient","CONECTAR CLIENTE",w*.5f,h*.245f,w*.275f,h*.09f,0xFF245D60,!running);
+            button(c,"diagStop","PARAR TESTE",w*.815f,h*.245f,w*.275f,h*.09f,0xFF7A3A2E,running);
+            uiLabel(c,"IP LOCAL: "+displayedIp()+"  /  UDP "+NetworkDiagnostic.PORT,w*.047f,h*.331f,h*.032f,w*.51f,UI_TEAL,Paint.Align.LEFT,true);
+            button(c,"diagWifi",diagnosticLowLatency?"WI-FI BAIXA LATÊNCIA: ON":"WI-FI BAIXA LATÊNCIA: OFF",w*.77f,h*.331f,w*.36f,h*.067f,diagnosticLowLatency?0xFF24744A:0xFF444B5A,!running);
+            String status=running?(current.host?"SERVIDOR":"CLIENTE")+"  •  "+(current.connected?"Recebendo pacotes de "+current.peer:current.host?"Aguardando cliente…":"Aguardando resposta de "+current.peer):lastDiagnostic!=null?"TESTE ENCERRADO • último resultado":"PRONTO PARA TESTE";
+            String err=!diagnosticError.isEmpty()?diagnosticError:current.error;
+            if(err!=null&&!err.isEmpty())status=err;
+            String lock=running&&lanLatencyModeRequested()?"  •  WI-FI LL ✓":"";
+            uiLabel(c,status+lock,w*.5f,h*.406f,h*.033f,w*.90f,err!=null&&!err.isEmpty()?UI_ORANGE:UI_INK,Paint.Align.CENTER,true);
+            int pingColor=d.avgMs<0?UI_MUTED:d.avgMs<40?UI_TEAL:d.avgMs<100?0xFFFFCB5D:UI_ORANGE;
+            diagMetric(c,w,h,0,0,"RTT MÉDIO",ms(d.avgMs),pingColor);
+            diagMetric(c,w,h,1,0,"RTT P95",ms(d.p95Ms),UI_INK);
+            diagMetric(c,w,h,2,0,"PICO RTT",ms(d.maxMs),UI_INK);
+            diagMetric(c,w,h,0,1,"RTT MÍNIMO",ms(d.minMs),UI_INK);
+            diagMetric(c,w,h,1,1,"JITTER",ms(d.jitterMs),UI_INK);
+            diagMetric(c,w,h,2,1,"PERDA DE PACOTES",d.lossPercent<0?"—":String.format(Locale.US,"%.1f%%",d.lossPercent),d.lossPercent>1?UI_ORANGE:UI_INK);
+            uiLabel(c,"Enviados: "+d.sent+"   •   Recebidos: "+d.received+"   •   Perdidos: "+d.lost+"   •   "+(d.elapsedMs/1000)+" s",w*.50f,h*.792f,h*.037f,w*.89f,UI_INK,Paint.Align.CENTER,true);
+            uiLabel(c,"RTT atual: "+ms(d.rttMs)+"   •   Último pacote: "+(d.ageMs<0?"—":d.ageMs+" ms")+(d.host?"   •   Intervalo no host: "+ms(d.hostGapMs):""),w*.50f,h*.835f,h*.029f,w*.90f,UI_MUTED,Paint.Align.CENTER,false);
+            uiLabel(c,(d.host?"Host: "+d.hostReceived+" recebidos / "+d.hostEchoed+" ecos   •   ":"")+"UDP 30 Hz, sem partida nem renderização 3D",w*.50f,h*.875f,h*.028f,w*.90f,UI_MUTED,Paint.Align.CENTER,false);
+            button(c,"backDiagnostic","‹  CONFIGURAÇÕES",w*.16f,h*.939f,w*.255f,h*.078f,0xFF444B5A,true);
+            uiLabel(c,"Compare ON/OFF em ambos os aparelhos por 30–60 s.",w*.963f,h*.951f,h*.03f,w*.65f,UI_TEAL,Paint.Align.RIGHT,false);
+        }
+        private void drawDiagnosticAddress(Canvas c,int w,int h){
+            menuBackground(c,w,h);
+            menuHeading(c,w,h,"ENDEREÇO DO SERVIDOR","Digite o IP exibido no outro aparelho com o servidor iniciado.",UI_INK);
+            uiPanel(c,new RectF(w*.23f,h*.19f,w*.77f,h*.31f),h*.015f,h*.003f,UI_PANEL,UI_TEAL);
+            uiLabel(c,diagnosticAddress.isEmpty()?"ex.: 192.168.1.10":diagnosticAddress,w*.5f,h*.272f,h*.064f,w*.50f,diagnosticAddress.isEmpty()?UI_MUTED:UI_TEAL,Paint.Align.CENTER,true);
+            String[] keys={"1","2","3","4","5","6","7","8","9",".","0","⌫"};
+            for(int i=0;i<keys.length;i++)
+                button(c,"ipKey"+i,keys[i],w*(.32f+(i%3)*.18f),h*(.394f+(i/3)*.125f),w*.163f,h*.10f,0xFF245D60,true);
+            button(c,"backAddress","VOLTAR",w*.125f,h*.94f,w*.20f,h*.085f,0xFF444B5A,true);
+            button(c,"clearAddress","LIMPAR",w*.5f,h*.94f,w*.20f,h*.085f,0xFF444B5A,true);
+            button(c,"submitAddress","CONECTAR",w*.84f,h*.94f,w*.25f,h*.085f,0xFF24744A,!diagnosticAddress.isEmpty());
         }
 
         private void drawScore(Canvas c, int w, int h) {
@@ -1621,7 +1778,7 @@ public class MainActivity extends Platform implements Net.Listener {
             }
         }
         private void addPulse(Game.Event hit,Game.Event from,float radius){
-            if(pulses.size()>=FX_PULSE_LIMIT)pulses.remove(0);
+            if(pulses.size()>=(advancedGraphics?FX_PULSE_LIMIT:16))pulses.remove(0);
             pulses.add(new Pulse(hit,from,radius));
         }
         private float sat(float x){return Math.max(0,Math.min(1,x));}
@@ -2685,6 +2842,11 @@ public class MainActivity extends Platform implements Net.Listener {
                 int w = getWidth(), h = getHeight();
 
                 if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+                    if(screen==Screen.SETTINGS && sliderPointer<0 &&
+                            (musicSlider.contains(x,y)||effectsSlider.contains(x,y))){
+                        sliderMusic=musicSlider.contains(x,y);
+                        sliderPointer=DESKTOP?-1:pid;sliderAt(x,sliderMusic);if(DESKTOP&&!sliderMusic)audio.click();return true;
+                    }
                     // botoes de tela primeiro
                     for (int i = btnRects.size() - 1; i >= 0; i--) {
                         if (btnRects.get(i).contains(x, y)) {
@@ -2718,6 +2880,9 @@ public class MainActivity extends Platform implements Net.Listener {
                             return true;
                         }
                     }
+                } else if (action == MotionEvent.ACTION_MOVE && screen==Screen.SETTINGS && sliderPointer>=0) {
+                    for(int i=0;i<e.getPointerCount();i++)if(e.getPointerId(i)==sliderPointer)sliderAt(e.getX(i),sliderMusic);
+                    return true;
                 } else if (action == MotionEvent.ACTION_MOVE && !trainPaused) {
                     for (int i = 0; i < e.getPointerCount(); i++) {
                         if (e.getPointerId(i) == joyPointer) {
@@ -2733,6 +2898,10 @@ public class MainActivity extends Platform implements Net.Listener {
                     }
                 } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP
                         || action == MotionEvent.ACTION_CANCEL) {
+                    if (action==MotionEvent.ACTION_CANCEL||pid==sliderPointer){
+                        if(screen==Screen.SETTINGS && !sliderMusic && sliderPointer>=0)audio.click();
+                        sliderPointer=-1;
+                    }
                     if (action == MotionEvent.ACTION_CANCEL || pid == joyPointer) { joyPointer = -1; joyX = 0; joyY = 0; }
                     if (action == MotionEvent.ACTION_CANCEL || pid == p1Pointer) p1Pointer = -1;
                     if (action == MotionEvent.ACTION_CANCEL || pid == p2Pointer) p2Pointer = -1;
@@ -2750,9 +2919,36 @@ public class MainActivity extends Platform implements Net.Listener {
         private void handleButton(String id) {
             if (trainPaused && !id.equals("retomarTreino") && !id.equals("sairjogo")) return;
             audio.click();
+            sliderPointer=-1;
             switch (id) {
                 case "nome": editName(); break;
-                case "atualizacoes": if(screen==Screen.MENU)checkUpdates();break;
+                case "config": if(screen==Screen.MENU){screen=Screen.SETTINGS;updateMenuEntered();}break;
+                case "atualizacoes": if(screen==Screen.SETTINGS)checkUpdates();break;
+                case "backSettings": if(screen==Screen.SETTINGS)screen=Screen.MENU;break;
+                case "music-": changeVolume(true,musicVolume-5);break;
+                case "music+": changeVolume(true,musicVolume+5);break;
+                case "effects-": changeVolume(false,effectsVolume-5);break;
+                case "effects+": changeVolume(false,effectsVolume+5);audio.click();break;
+                case "graphicsSimple": chooseGraphics(false);lowFxDetail=true;break;
+                case "graphicsAdvanced": chooseGraphics(true);lowFxDetail=false;slowFxTime=fastFxTime=0;break;
+                case "diagnostic":
+                    if(screen==Screen.SETTINGS){screen=Screen.DIAGNOSTIC;diagnosticError="";}
+                    break;
+                case "backDiagnostic":
+                    if(screen==Screen.DIAGNOSTIC){stopDiagnostic();screen=Screen.SETTINGS;updateMenuEntered();}
+                    break;
+                case "diagHost": if(screen==Screen.DIAGNOSTIC){startDiagnostic(true);}break;
+                case "diagClient": if(screen==Screen.DIAGNOSTIC){screen=Screen.DIAG_ADDRESS;diagnosticError="";}break;
+                case "diagStop": if(screen==Screen.DIAGNOSTIC){stopDiagnostic();}break;
+                case "diagWifi":
+                    if(screen==Screen.DIAGNOSTIC&&!diagnostic.snapshot().running){
+                        diagnosticLowLatency=!diagnosticLowLatency;
+                        setLanLatencyMode(!backgrounded&&diagnostic.snapshot().running&&diagnosticLowLatency);
+                    }
+                    break;
+                case "clearAddress": diagnosticAddress="";break;
+                case "backAddress": screen=Screen.DIAGNOSTIC;break;
+                case "submitAddress": if(screen==Screen.DIAG_ADDRESS){startDiagnostic(false);}break;
                 case "sairapp": if(screen==Screen.MENU&&supportsExit())exitApplication();break;
                 case "criar": createRoom(); break;
                 case "procurar": openScan(); break;
@@ -2823,7 +3019,11 @@ public class MainActivity extends Platform implements Net.Listener {
                 case "bots+": trainBots = Math.min(3, trainBots + 1); break;
                 case "revanche": rematchToLobby(); break;
                 default:
-                    if (id.startsWith("robo")) chooseType(Integer.parseInt(id.substring(4)));
+                    if(screen==Screen.DIAG_ADDRESS&&id.startsWith("ipKey")){
+                        int k=Integer.parseInt(id.substring(5));
+                        if(k==11){if(!diagnosticAddress.isEmpty())diagnosticAddress=diagnosticAddress.substring(0,diagnosticAddress.length()-1);}
+                        else if(diagnosticAddress.length()<15)diagnosticAddress+=k==9?".":k==10?"0":String.valueOf(k+1);
+                    }else if (id.startsWith("robo")) chooseType(Integer.parseInt(id.substring(4)));
                     else if (id.startsWith("sala")) {
                         int i = Integer.parseInt(id.substring(4));
                         if (i < rooms.size()) joinRoom(rooms.get(i));

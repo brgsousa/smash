@@ -106,11 +106,11 @@ def rotation(tmp):
         }'''),
       write(src/"android/media/SoundPool.java",'''package android.media;
         import android.content.Context;
-        public class SoundPool {public static int last;public static boolean released;
+        public class SoundPool {public static int last;public static boolean released;public static float gain;public static int stream,stops;
           public static class Builder {public Builder setMaxStreams(int n){return this;}public Builder setAudioAttributes(AudioAttributes a){return this;}
             public SoundPool build(){return new SoundPool();}}
           public int load(Context c,int id,int priority){return id;}
-          public int play(int id,float l,float r,int pri,int loop,float speed){last=id;return 1;}public void release(){released=true;}
+          public int play(int id,float l,float r,int pri,int loop,float speed){last=id;gain=l;return ++stream;}public void setVolume(int id,float l,float r){gain=l;}public void stop(int id){stops++;}public void release(){released=true;}
         }'''),
       write(src/"com/bruno/smash/MusicAndroidTest.java",'''package com.bruno.smash;
         import android.content.Context; import android.media.MediaPlayer; import android.media.SoundPool; import java.util.*;
@@ -137,6 +137,15 @@ def rotation(tmp):
             int[] cues={R.raw.sfx_pickup_health,R.raw.sfx_pickup_shield,R.raw.sfx_vortex,R.raw.sfx_fortress,R.raw.sfx_blink,R.raw.sfx_drain,R.raw.sfx_combo};
             for(int i=0;i<cues.length;i++){a.playEvent(16+i);check(SoundPool.last==cues[i]);}
             a.setMusicIntensity(false);check(Math.abs(p.volume-.42f)<.001f);
+            a.setMusicVolume(.5f);check(Math.abs(p.volume-.21f)<.001f);
+            a.setEffectsVolume(.25f);a.playEvent(Game.EV_HIT);check(Math.abs(SoundPool.gain-.1375f)<.001f);
+            check(Math.abs(p.volume-.21f)<.001f);
+            a.setEffectsVolume(0f);check(SoundPool.gain==0f);SoundPool.last=0;a.click();check(SoundPool.last==0);
+            a.setMusicVolume(0);check(p.volume==0f);
+            a.setEffectsVolume(1);a.click();check(SoundPool.last!=0&&p.volume==0f);
+            a.setMuted(true);check(!p.playing&&SoundPool.stops>0);
+            a.setMuted(false);check(p.playing&&p.volume==0f);
+            a.setMusicVolume(1f);check(Math.abs(p.volume-.42f)<.001f);
             a.release();check(p.released&&SoundPool.released);
             Audio legacy=new Audio(new Context(false));legacy.startMusic();check(MediaPlayer.latest.id==R.raw.musica&&MediaPlayer.latest.looping);legacy.release();
             MediaPlayer.reject=R.raw.musica_2;Audio partial=new Audio(new Context(true));partial.startMusic();
