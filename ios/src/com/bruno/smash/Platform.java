@@ -44,6 +44,9 @@ abstract class Platform {
         else mostrarDialogoNickname(first,"",false);
     }
     void setContentView(Surface panel){viewIOS=panel;}
+    // Java2D/Quartz already use pre-rendered assets; shared Canvas
+    // effect quality is controlled by MainActivity on these platforms.
+    void setAdvancedGraphics(boolean advanced){}
     float controlDensity() { return 1f; }
     boolean supportsUpdates(){return false;}
     void setLanLatencyMode(boolean enabled){}

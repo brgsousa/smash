@@ -81,6 +81,9 @@ abstract class Platform {
     }
 
     void setContentView(Surface view) { surface = view; }
+    // Java2D/Quartz already use pre-rendered assets; shared Canvas
+    // effect quality is controlled by MainActivity on these platforms.
+    void setAdvancedGraphics(boolean advanced){}
     float controlDensity() { return 1f; }
     boolean supportsUpdates(){return false;}
     void setLanLatencyMode(boolean enabled){}

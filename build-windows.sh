@@ -10,7 +10,7 @@ pkg="$out/SMASH"
 mkdir -p "$out"
 rm -rf "$out/classes"
 javac --release 17 -encoding UTF-8 -d "$out/classes" desktop/*.java desktop/graphics/*.java \
-    "$src"/{Game,Net,Nickname,Score,MainActivity,ArenaScene,ArenaModels}.java
+    "$src"/{Game,Net,NetworkDiagnostic,Nickname,Score,MainActivity,ArenaScene,ArenaModels}.java
 mkdir -p "$pkg"
 bash tools/preparar_trilhas.sh "$out/audio/raw"
 jar --create --file "$pkg/smash.jar" --main-class com.bruno.smash.Platform \

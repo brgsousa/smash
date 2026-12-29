@@ -18,8 +18,15 @@ public class Audio {
     private final ArrayList<Integer> tracks=new ArrayList<>(), queue=new ArrayList<>();
     private int lastTrack;
     private boolean musicActive=false;
-    private float musicVolume=.42f;
-    public boolean muted = false;
+    private float musicIntensity=.42f;
+    private float musicVolume=1f, effectsVolume=1f;
+    // SoundPool toca até dez amostras simultâneas, mas efeitos curtos podem
+    // terminar antes dos mais antigos. Guardamos os últimos IDs e encerramos
+    // um ID antes de descartá-lo; assim nunca ficam efeitos ativos sem controle.
+    private final int[] streamIds=new int[128];
+    private final float[] streamGains=new float[128];
+    private int nextStream;
+    public volatile boolean muted = false;
     private final int[] sfx = new int[Game.EV_COMBO+1]; // indexado pelo codigo de evento do Game
     private int clickId;
 
@@ -61,19 +68,61 @@ public class Audio {
         sfx[Game.EV_COMBO] = pool.load(ctx, R.raw.sfx_combo, 1);
     }
 
-    public void playEvent(int code) {
-        if (muted || pool == null || code <= 0 || code >= sfx.length || sfx[code] == 0) return;
+    public synchronized void playEvent(int code) {
+        if (muted || effectsVolume == 0f || pool == null || code <= 0 || code >= sfx.length || sfx[code] == 0) return;
         float vol = (code == Game.EV_EXPLOSION || code == Game.EV_MINE_BOOM) ? 1f : 0.8f;
         if (code == Game.EV_HIT) vol = 0.55f;
         if (code == Game.EV_BLINK || code == Game.EV_DRAIN) vol = 0.58f;
-        try { pool.play(sfx[code], vol, vol, 1, 0, 0.96f + (float) Math.random() * 0.08f); }
-        catch (Exception ignored) {}
+        playEffect(sfx[code],vol,0.96f + (float) Math.random() * 0.08f);
     }
 
-    public void click() {
-        if (!muted && pool != null) {
-            try { pool.play(clickId, 0.7f, 0.7f, 1, 0, 1f); } catch (Exception ignored) {}
+    public synchronized void click() {
+        playEffect(clickId,.7f,1f);
+    }
+
+    private void playEffect(int sample,float gain,float speed){
+        if(muted||pool==null||effectsVolume==0f||sample==0)return;
+        float vol=gain*effectsVolume;
+        try{
+            int stream=pool.play(sample,vol,vol,1,0,speed);
+            if(stream!=0){
+                if(streamIds[nextStream]!=0)pool.stop(streamIds[nextStream]);
+                streamIds[nextStream]=stream;streamGains[nextStream]=gain;
+                nextStream=(nextStream+1)%streamIds.length;
+            }
+        }catch(Exception ignored){}
+    }
+
+    private static float clampVolume(float value) {
+        return Float.isNaN(value)?0f:Math.max(0f,Math.min(1f,value));
+    }
+
+    public synchronized void setMusicVolume(float value){
+        musicVolume=clampVolume(value);
+        applyMusicGain();
+    }
+
+    public synchronized void setEffectsVolume(float value){
+        effectsVolume=clampVolume(value);
+        if(pool!=null){
+            for(int i=0;i<streamIds.length;i++)if(streamIds[i]!=0){
+                float gain=muted?0f:streamGains[i]*effectsVolume;
+                try{pool.setVolume(streamIds[i],gain,gain);}catch(Exception ignored){}
+            }
         }
+    }
+
+    private void stopEffects(){
+        if(pool==null)return;
+        for(int i=0;i<streamIds.length;i++)if(streamIds[i]!=0){
+            try{pool.stop(streamIds[i]);}catch(Exception ignored){}
+            streamIds[i]=0;
+        }
+    }
+
+    private void applyMusicGain(){
+        float vol=musicIntensity*musicVolume;
+        try{if(music!=null)music.setVolume(vol,vol);}catch(Exception ignored){}
     }
 
     private int nextTrack() {
@@ -98,7 +147,8 @@ public class Audio {
             candidate=MediaPlayer.create(ctx,id,musicAttrs,0);
             if(candidate==null)return false;
             candidate.setLooping(tracks.size()==1 || id==R.raw.musica);
-            candidate.setVolume(musicVolume,musicVolume);
+            float vol=musicIntensity*musicVolume;
+            candidate.setVolume(vol,vol);
             candidate.setOnCompletionListener(player->{
                 synchronized(Audio.this){
                     if(player==music&&musicActive&&!muted)playNextTrack();
@@ -122,8 +172,8 @@ public class Audio {
         }catch(Exception ignored){}
     }
     public synchronized void setMusicIntensity(boolean arena) {
-        musicVolume=arena?.62f:.42f;
-        try{if(music!=null)music.setVolume(musicVolume,musicVolume);}catch(Exception ignored){}
+        musicIntensity=arena?.62f:.42f;
+        applyMusicGain();
     }
     public synchronized void pauseMusic() {
         musicActive=false;
@@ -131,7 +181,7 @@ public class Audio {
     }
     public synchronized void setMuted(boolean m) {
         muted=m;
-        if(m)pauseMusic(); else startMusic();
+        if(m){pauseMusic();stopEffects();} else startMusic();
     }
 
     public synchronized void release() {

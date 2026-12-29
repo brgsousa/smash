@@ -28,6 +28,25 @@ final class ArenaGL extends GLSurfaceView {
         requestRender();
         return engine.ready;
     }
+    /** Requested on the UI thread; resources/program switches stay on the GL thread. */
+    void setAdvancedGraphics(boolean advanced) {
+        engine.advancedRequested=advanced;
+        requestRender();
+    }
+
+    // A separate lightweight shader guarantees that texture sampling and the
+    // advanced material/fog calculations do not execute in simple mode.
+    static final String SIMPLE_FRAGMENT =
+        "precision mediump float;\n"+
+        "varying vec4 vColor; varying vec3 vNormal, vLocal; uniform float uMode;\n"+
+        "void main(){\n"+
+        " if(uMode>1.5){float d=length(vLocal.xz);float s=1.-smoothstep(.05,1.,d);gl_FragColor=vec4(0.,0.,0.,s*vColor.a);return;}\n"+
+        " vec3 n=normalize(vNormal);\n"+
+        " float key=max(dot(n,vec3(-.738,.452,-.502)),0.);\n"+
+        " float sky=.46+.18*max(n.y,0.);\n"+
+        " vec3 lit=vColor.rgb*(vec3(.93,1.,1.07)*sky+vec3(1.,.92,.81)*key*.60);\n"+
+        " gl_FragColor=vec4(clamp(lit,0.,1.),vColor.a);\n"+
+        "}\n";
     private static class Mesh {
         final int vbo, count;
         Mesh(float[] data) {
@@ -91,7 +110,9 @@ final class ArenaGL extends GLSurfaceView {
     static final class Engine implements Renderer {
         volatile ArenaScene scene;
         volatile boolean ready=false;
-        private int program;
+        private int program,advancedProgram,simpleProgram;
+        volatile boolean advancedRequested=true;
+        private boolean advancedActive;
         private int pos,norm,color,camera,resolution,offset,rotation,pitch,scales,tint,mode,encoded,surfaceMap,mirror,reflection,reflectEnabled,viewportInv;
         private int materialTexture,quadVbo;
         private Target sceneTarget,bloomA,bloomB,reflectionTarget;
@@ -112,13 +133,19 @@ final class ArenaGL extends GLSurfaceView {
             sceneTarget=bloomA=bloomB=reflectionTarget=null;priorFrame=0;qualityTier=0;slowFrames=fastFrames=0;
             java.util.Arrays.fill(seen,false);
             try {
-                program=link(ArenaLighting.VERTEX,ArenaLighting.FRAGMENT);
-                pos=GLES20.glGetAttribLocation(program,"aPosition");norm=GLES20.glGetAttribLocation(program,"aNormal");
-                color=GLES20.glGetAttribLocation(program,"aColor");
-                camera=u("uCamera");resolution=u("uResolution");offset=u("uOffset");rotation=u("uRotation");pitch=u("uPitch");scales=u("uScale");tint=u("uTint");
-                mode=u("uMode");encoded=u("uEncoded");surfaceMap=u("uSurface");mirror=u("uMirror");reflection=u("uReflection");reflectEnabled=u("uReflectEnabled");viewportInv=u("uViewportInv");
-                materialTexture=createSurfaceMap();
-                try {
+                simpleProgram=link(ArenaLighting.VERTEX,SIMPLE_FRAGMENT);
+                advancedProgram=0;
+                try{
+                    advancedProgram=link(ArenaLighting.VERTEX,ArenaLighting.FRAGMENT);
+                    materialTexture=createSurfaceMap();
+                }catch(Throwable shaderError){
+                    advancedProgram=0;
+                    Log.w("SMASH-3D","Materiais avançados indisponíveis; modo simples",shaderError);
+                    for(int e=0;e<8&&GLES20.glGetError()!=GLES20.GL_NO_ERROR;e++){}
+                }
+                advancedActive=advancedRequested&&advancedProgram!=0;
+                selectProgram(advancedActive?advancedProgram:simpleProgram);
+                if(advancedProgram!=0)try {
                     bright=new Post(ArenaLighting.BRIGHT);blur=new Post(ArenaLighting.BLUR);composite=new Post(ArenaLighting.COMPOSITE);
                     int[] id=new int[1];GLES20.glGenBuffers(1,id,0);quadVbo=id[0];
                     FloatBuffer q=ByteBuffer.allocateDirect(8*4).order(ByteOrder.nativeOrder()).asFloatBuffer();
@@ -146,10 +173,29 @@ final class ArenaGL extends GLSurfaceView {
             } catch(Throwable err) { failed=true;Log.e("SMASH-3D","Renderer indisponível; usando modo Canvas",err); }
         }
         private int u(String n){return GLES20.glGetUniformLocation(program,n);}
+        private void selectProgram(int next){
+            program=next;
+            pos=GLES20.glGetAttribLocation(program,"aPosition");norm=GLES20.glGetAttribLocation(program,"aNormal");
+            color=GLES20.glGetAttribLocation(program,"aColor");
+            camera=u("uCamera");resolution=u("uResolution");offset=u("uOffset");rotation=u("uRotation");pitch=u("uPitch");scales=u("uScale");tint=u("uTint");
+            mode=u("uMode");encoded=u("uEncoded");surfaceMap=u("uSurface");mirror=u("uMirror");reflection=u("uReflection");reflectEnabled=u("uReflectEnabled");viewportInv=u("uViewportInv");
+        }
+        private void applyGraphicsMode(){
+            boolean desired=advancedRequested&&advancedProgram!=0;
+            if(desired==advancedActive)return;
+            advancedActive=desired;
+            selectProgram(advancedActive?advancedProgram:simpleProgram);
+            // Re-entering advanced mode starts without stale blur motion and
+            // reinitializes adaptive resolution after a pause or mode change.
+            priorFrame=0;qualityTier=0;slowFrames=fastFrames=0;
+            java.util.Arrays.fill(seen,false);
+            if(advancedActive&&postAvailable) resizeTargets();
+            else releaseTargets();
+        }
         @Override public void onSurfaceChanged(GL10 unused,int w,int h) {
             surfaceW=Math.max(1,w);surfaceH=Math.max(1,h);
             GLES20.glViewport(0,0,surfaceW,surfaceH);
-            if(postAvailable) resizeTargets();
+            if(advancedActive&&postAvailable) resizeTargets();
         }
         private int createSurfaceMap(){
             int[] id=new int[1];GLES20.glGenTextures(1,id,0);
@@ -271,18 +317,23 @@ final class ArenaGL extends GLSurfaceView {
         }
         @Override public void onDrawFrame(GL10 unused) {
             ArenaScene f=scene;
-            if(!ready||failed||f==null){GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT|GLES20.GL_DEPTH_BUFFER_BIT);return;}
+            if(!ready||failed){GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT|GLES20.GL_DEPTH_BUFFER_BIT);return;}
             try {
-                if(postAvailable)adjustQuality();
-                boolean post=postAvailable&&sceneTarget!=null;
-                trackMotion(f);
+                applyGraphicsMode();
+                if(f==null){GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT|GLES20.GL_DEPTH_BUFFER_BIT);return;}
+                if(advancedActive&&postAvailable)adjustQuality();
+                boolean post=advancedActive&&postAvailable&&sceneTarget!=null;
+                if(post)trackMotion(f);
                 if(post && reflectionTarget!=null) drawReflections(f);
                 if(post)sceneTarget.bind();else{GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER,0);GLES20.glViewport(0,0,surfaceW,surfaceH);}
                 GLES20.glClearColor(post?.0025f:.045f,post?.004f:.065f,post?.007f:.095f,1f);
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT|GLES20.GL_DEPTH_BUFFER_BIT);
                 GLES20.glUseProgram(program);
-                GLES20.glActiveTexture(GLES20.GL_TEXTURE0);GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,materialTexture);
-                GLES20.glUniform1i(surfaceMap,0);GLES20.glUniform1f(encoded,post?1f:0f);GLES20.glUniform1f(mode,0);
+                if(advancedActive){
+                    GLES20.glActiveTexture(GLES20.GL_TEXTURE0);GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,materialTexture);
+                    GLES20.glUniform1i(surfaceMap,0);GLES20.glUniform1f(encoded,post?1f:0f);
+                }
+                GLES20.glUniform1f(mode,0);
                 GLES20.glUniform1f(mirror,1f);
                 GLES20.glUniform1f(reflectEnabled,post&&reflectionTarget!=null?1f:0f);
                 if(post&&reflectionTarget!=null){
@@ -301,11 +352,11 @@ final class ArenaGL extends GLSurfaceView {
                 GLES20.glUniform1f(mode,2);
                 GLES20.glEnable(GLES20.GL_BLEND);GLES20.glDepthMask(false);
                 for(int i=0;i<f.robots.length;i+=9){
-                    draw(shadow,f.robots[i]+38,f.robots[i+1]+26,1.05f,.58f,108,1,57,0,0,0,.58f);
+                    if(advancedActive)draw(shadow,f.robots[i]+38,f.robots[i+1]+26,1.05f,.58f,108,1,57,0,0,0,.58f);
                     draw(shadow,f.robots[i],f.robots[i+1],1.1f,0,69,1,57,0,0,0,.78f);
                 }
                 for(int i=0;i<f.obstacles.length;i+=4){
-                    draw(shadow,f.obstacles[i]+31,f.obstacles[i+1]+21,1.05f,.58f,119,1,73,0,0,0,.42f);
+                    if(advancedActive)draw(shadow,f.obstacles[i]+31,f.obstacles[i+1]+21,1.05f,.58f,119,1,73,0,0,0,.42f);
                     draw(shadow,f.obstacles[i],f.obstacles[i+1],1.1f,0,92,1,78,0,0,0,.56f);
                 }
                 GLES20.glDepthMask(true);GLES20.glDisable(GLES20.GL_BLEND);

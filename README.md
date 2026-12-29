@@ -4,7 +4,7 @@ Combate de robôs com visão de cima para Android 7.0 ou superior e Windows 10/1
 Treine contra a IA ou jogue com 2 a 4 pessoas na mesma rede local. Todos os dispositivos
 precisam usar a **mesma versão** do jogo.
 
-**Versão 3.6** · `versionCode 27` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+**Versão 3.7** · `versionCode 28` · `com.bruno.smash` · minSdk 24 · targetSdk 34
 
 ## Baixar para Android
 
@@ -12,7 +12,7 @@ Baixe o APK assinado na [página da versão mais recente](https://github.com/brg
 
 ## Jogar no Windows
 
-Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v3.6-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
+Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v3.7-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
 Mantenha `smash.jar` e `runtime` junto ao executável. O jogo inclui o Java,
 abre em janela redimensionável e aceita um jogador por computador.
 
@@ -130,11 +130,35 @@ comando no host, sem recuo perceptível no teste de direção contínua
 nem antecipa dano/poderes. A melhoria de ping deve ser medida nos celulares
 dos jogadores.
 
+## Configurações (v3.7)
+
+No menu principal, abra **CONFIGURAÇÕES**. O volume da música e dos efeitos
+tem controles separados de 0 a 100%, preservados entre sessões; o controle
+SOM geral continua disponível e não apaga esses valores. **Gráficos simples**
+mantém robôs/arena 3D no Android com iluminação e sombras simplificadas,
+sem a maior parte do pós-processamento; **Avançados** (padrão) mantém a
+qualidade visual v3.6. No PC/iOS, o modo simples reduz partículas e efeitos.
+
+**Diagnóstico de rede**: conecte dois aparelhos à mesma Wi-Fi, inicie o
+servidor em um e digite seu IPv4 no cliente do outro. O teste envia 30
+datagramas de 704 bytes por segundo, em UDP 47779, com eco de tamanho igual,
+sem carregar uma partida. Exibe RTT atual/mínimo/médio/P95/pico, jitter,
+perdas após timeout de 2 s e contadores; no servidor, RTT/perda são a
+telemetria enviada pelo cliente, e intervalo de chegada e contadores de
+eco são medidos no próprio host. RTT e jitter usam os últimos 900 ecos
+(cerca de 30 s em rede saudável). Compare pelo menos 30–60 segundos
+com o modo Wi-Fi de baixa latência ON e OFF em ambos os aparelhos,
+parando e reiniciando os testes; pode também usar hotspot e alternar
+os papéis. WI-FI LL ✓ indica solicitação ativa, não suporte garantido
+pelo driver. Ao voltar ou minimizar, o teste e o Wi-Fi lock são encerrados.
+As medições são de ida e volta e incluem filas/OS/escalonamento, não
+medem precisamente a latência unidirecional ou do jogo.
+
 ## Atualizações no Android
 
-A partir da v3.3, o menu principal consulta o release público mais recente do
+A partir da v3.7, a tela CONFIGURAÇÕES é a única que consulta o release público mais recente do
 GitHub em segundo plano, sem conta nem token. Também é possível tocar em
-**ATUALIZAÇÕES**. O jogo só oferece uma versão estável mais nova, e não
+**VERIFICAR ATUALIZAÇÕES**. O jogo só oferece uma versão estável mais nova, e não
 interrompe partidas. O usuário escolhe **BAIXAR** e, depois de verificar
 tamanho, SHA-256, nome do pacote, versão e assinatura oficial, **INSTALAR**.
 Na primeira vez no Android 8+, o sistema pode pedir que o usuário permita
@@ -189,7 +213,7 @@ Com JDK 21, se o D8 do Build Tools 34 falhar, use o Build Tools 36.1.0:
 ANDROID_BUILD_TOOLS_VERSION=36.1.0 bash ./build-manual.sh
 ```
 
-O script verifica a assinatura e gera `smash-v3.6.apk`
+O script verifica a assinatura e gera `smash-v3.7.apk`
 na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
 
 **Para manter o nickname e a pontuação**, atualize o jogo por cima da instalação
@@ -354,6 +378,7 @@ de Canvas usadas pelas telas compartilhadas. O lançador nativo fica em `desktop
 
 ## Histórico de versões
 
+- **v3.7** (versionCode 28, 29/12/2026) — Configurações: volumes independentes, gráficos simples/avançados, diagnóstico LAN UDP e atualização movida para o submenu.
 - **v3.6** (versionCode 27, 27/12/2026) — Modo Wi-Fi de baixa latência Android durante LAN, eco UDP independente de desenho, fila de comandos no anfitrião limitada, métrica HOST separada e previsão local contínua.
 - **v3.5** (versionCode 26, 27/12/2026) — Ping no HUD, 30 Hz de snapshots, entrada imediata, serialização compacta, previsão visual limitada e melhorias no cliente LAN.
 - **v3.4** (versionCode 25, 27/12/2026) — Três músicas originais modernas em rotação sem repetição, novos sons e efeitos visuais de poderes, partículas limitadas e botão SAIR DO JOGO no menu (Android e Windows).

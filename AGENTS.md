@@ -3,10 +3,10 @@
 Jogo para Android e Windows x64 de combate de robôs em arena, visão de cima estilo GTA 2,
 multiplayer na LAN (Wi-Fi local), até 4 jogadores. Java puro, sem AndroidX,
 sem bibliotecas externas. Pacote `com.bruno.smash`, minSdk 24, targetSdk 34,
-landscape tela cheia. Versão atual: **3.6** (versionCode 27).
+landscape tela cheia. Versão atual: **3.7** (versionCode 28).
 
 ## Estrutura
-- Android e PC compilam os mesmos Game, Net, Score, Nickname e MainActivity.
+- Android e PC compilam os mesmos Game, Net, NetworkDiagnostic, Score, Nickname e MainActivity.
   Mantenha regras, telas e protocolo compartilhados. Apenas Platform e Audio
   têm implementações por plataforma. O adaptador Java2D fica em `desktop/`.
 - `app/src/main/java/com/bruno/smash/Game.java` — lógica/simulação do jogo
@@ -16,6 +16,7 @@ landscape tela cheia. Versão atual: **3.6** (versionCode 27).
   preparação, arena, campeão, pontuação), toque/joystick.
 - `.../Net.java` — rede LAN: descoberta UDP broadcast (porta 47777), estado
   a 30 Hz (UDP 47778), handshake de versão, ping/RTT, fila de comandos e mailbox de snapshots e sincronização de pontuação.
+- `.../NetworkDiagnostic.java` — teste UDP separado da partida, servidor/cliente na porta 47779, RTT/loss/jitter.
 - `.../Score.java` — tabela de pontuação do multiplayer (só partidas com pelo menos dois humanos; nunca treino/bot campeão), UUID de instalação, merge entre celulares.
 - `.../Nickname.java` — escolha/edição de nickname, sugestão pelo nome do aparelho.
 - `.../Audio.java` — música e efeitos (arquivos em `res/raw`).
@@ -46,7 +47,7 @@ landscape tela cheia. Versão atual: **3.6** (versionCode 27).
 - No Linux, `./build-windows.sh` gera o ZIP portátil para Windows com JRE.
   A opção `--jar` permite testar o desktop só com JDK 17+. Veja README.md.
 - VS Code: `Ctrl+Shift+B` executa `bash ./build-manual.sh` no Linux e gera
-  `smash-v3.6.apk` assinado com a chave oficial do Smash. Requer JDK 17+, `zip`
+  `smash-v3.7.apk` assinado com a chave oficial do Smash. Requer JDK 17+, `zip`
   e Android SDK (Build Tools 34.0.0 e plataforma Android 34).
 - Para releases Android, use **GitHub Actions: Android - APK assinado**, disparo
   manual na main; `publish_release=true` somente para versão inédita. Não acione
