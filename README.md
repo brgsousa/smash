@@ -4,7 +4,7 @@ Combate de robôs com visão de cima para Android 7.0 ou superior e Windows 10/1
 Treine contra a IA ou jogue com 2 a 4 pessoas na mesma rede local. Todos os dispositivos
 precisam usar a **mesma versão** do jogo.
 
-**Versão 3.7** · `versionCode 28` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+**Versão 3.8** · `versionCode 29` · `com.bruno.smash` · minSdk 24 · targetSdk 34
 
 ## Baixar para Android
 
@@ -12,7 +12,7 @@ Baixe o APK assinado na [página da versão mais recente](https://github.com/brg
 
 ## Jogar no Windows
 
-Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v3.7-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
+Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v3.8-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
 Mantenha `smash.jar` e `runtime` junto ao executável. O jogo inclui o Java,
 abre em janela redimensionável e aceita um jogador por computador.
 
@@ -213,7 +213,7 @@ Com JDK 21, se o D8 do Build Tools 34 falhar, use o Build Tools 36.1.0:
 ANDROID_BUILD_TOOLS_VERSION=36.1.0 bash ./build-manual.sh
 ```
 
-O script verifica a assinatura e gera `smash-v3.7.apk`
+O script verifica a assinatura e gera `smash-v3.8.apk`
 na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
 
 **Para manter o nickname e a pontuação**, atualize o jogo por cima da instalação
@@ -378,6 +378,7 @@ de Canvas usadas pelas telas compartilhadas. O lançador nativo fica em `desktop
 
 ## Histórico de versões
 
+- **v3.8** (versionCode 29, 29/12/2026) — Corrige início do cliente de diagnóstico LAN no Android: criação, bind, envio e recepção em thread de rede, UDP não conectado com filtro explícito de origem/nonce e erros com etapa/classe.
 - **v3.7** (versionCode 28, 29/12/2026) — Configurações: volumes independentes, gráficos simples/avançados, diagnóstico LAN UDP e atualização movida para o submenu.
 - **v3.6** (versionCode 27, 27/12/2026) — Modo Wi-Fi de baixa latência Android durante LAN, eco UDP independente de desenho, fila de comandos no anfitrião limitada, métrica HOST separada e previsão local contínua.
 - **v3.5** (versionCode 26, 27/12/2026) — Ping no HUD, 30 Hz de snapshots, entrada imediata, serialização compacta, previsão visual limitada e melhorias no cliente LAN.

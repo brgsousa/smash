@@ -5,6 +5,11 @@ import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.SocketTimeoutException;
+import java.net.SocketAddress;
+import java.net.SocketException;
+import java.net.InetSocketAddress;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.Arrays;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -148,8 +153,81 @@ public class NetworkDiagnosticRegression {
             }
         }
     }
+    /** Simula a proibição Android de abrir/conectar/enviar na UI.
+     * Continua utilizando sockets UDP reais; qualquer connect() é proibido. */
+    private static void workerOnly() throws Exception {
+        Thread calling = Thread.currentThread();
+        AtomicReference<Thread> hostThread=new AtomicReference<>(),clientThread=new AtomicReference<>();
+        NetworkDiagnostic.SocketFactory guarded = () -> {
+            check(Thread.currentThread()!=calling,"criação de socket na thread de UI");
+            AtomicReference<Thread> own=Thread.currentThread().getName().contains("host")?hostThread:clientThread;
+            own.set(Thread.currentThread());
+            return new DatagramSocket((SocketAddress)null) {
+                private void assertWorker() { check(Thread.currentThread()==own.get(),"I/O fora do worker"); }
+                @Override public void bind(SocketAddress address)throws SocketException{assertWorker();super.bind(address);}
+                @Override public void connect(InetAddress addr,int port){throw new AssertionError("UDP connect não deve ser usado");}
+                @Override public void connect(SocketAddress address)throws SocketException{throw new AssertionError("UDP connect não deve ser usado");}
+                @Override public void setSoTimeout(int timeout)throws SocketException{assertWorker();super.setSoTimeout(timeout);}
+                @Override public void send(DatagramPacket p)throws IOException{assertWorker();super.send(p);}
+                @Override public void receive(DatagramPacket p)throws IOException{assertWorker();super.receive(p);}
+            };
+        };
+        try(NetworkDiagnostic host=new NetworkDiagnostic(guarded);NetworkDiagnostic client=new NetworkDiagnostic(guarded)){
+            host.startHost();client.startClient(LOOPBACK);
+            await(()->client.snapshot().received>=20,3000,"UDP em workers, sem connect");
+            check(hostThread.get()!=null&&clientThread.get()!=null&&hostThread.get()!=clientThread.get(),"threads separadas");
+            check(client.snapshot().lost==0,"sem perdas no par");
+        }
+        try(NetworkDiagnostic fail=new NetworkDiagnostic(()->{throw new IllegalStateException();})){
+            fail.startClient("10.0.0.155");
+            await(()->!fail.snapshot().running,1500,"falha sem mensagem não some");
+            check(fail.snapshot().error.contains("Cliente")&&fail.snapshot().error.contains("IllegalStateException")
+                    &&fail.snapshot().error.contains("abrir socket"),"etapa e classe preservadas");
+            fail.reset();check(fail.snapshot().sent==0&&fail.snapshot().error.isEmpty(),"nova tentativa limpa métricas/erro");
+        }
+        // Minimizar/voltar imediatamente: a criação bloqueada não trava a UI
+        // nem deixa o socket aberto quando o worker finalmente acordar.
+        CountDownLatch opening=new CountDownLatch(1),release=new CountDownLatch(1);
+        AtomicReference<DatagramSocket> cancelledSocket=new AtomicReference<>();
+        try(NetworkDiagnostic diag=new NetworkDiagnostic(()->{
+            opening.countDown();
+            try{if(!release.await(2,TimeUnit.SECONDS))throw new IOException("timeout");}
+            catch(InterruptedException e){throw new IOException(e);}
+            DatagramSocket socket=new DatagramSocket((SocketAddress)null);cancelledSocket.set(socket);return socket;
+        })){
+            diag.startClient(LOOPBACK);
+            check(opening.await(1,TimeUnit.SECONDS),"worker chegou à abertura");
+            diag.close();check(!diag.snapshot().running,"cancelamento durante abertura");
+            release.countDown();
+            await(()->cancelledSocket.get()!=null&&cancelledSocket.get().isClosed(),1500,"socket cancelado fechado");
+        }finally{release.countDown();}
+        // Um bind recusado deve aparecer como falha de inicialização clara.
+        try(DatagramSocket occupied=new DatagramSocket(NetworkDiagnostic.PORT);
+            NetworkDiagnostic diag=new NetworkDiagnostic()){
+            diag.startHost();await(()->!diag.snapshot().running,1500,"porta ocupada");
+            check(diag.snapshot().error.contains("vincular porta UDP"),"expõe etapa da falha de bind");
+        }
+    }
+
+    /** Reenvia um eco correto de outro endpoint: cliente deve ignorá-lo. */
+    private static void wrongSource() throws Exception {
+        try(DatagramSocket server=new DatagramSocket(NetworkDiagnostic.PORT);
+            DatagramSocket impostor=new DatagramSocket();
+            NetworkDiagnostic client=new NetworkDiagnostic()){
+            client.startClient(LOOPBACK);server.setSoTimeout(1000);
+            byte[] b=new byte[NetworkDiagnostic.PROBE_BYTES];
+            DatagramPacket packet=new DatagramPacket(b,b.length);
+            server.receive(packet); b[NetworkDiagnostic.TYPE_OFFSET]=NetworkDiagnostic.REPLY;
+            DatagramPacket response=new DatagramPacket(b,b.length,packet.getAddress(),packet.getPort());
+            impostor.send(response);
+            Thread.sleep(350);
+            check(client.snapshot().received==0,"eco com nonce certo e porta errada descartado");
+            server.send(response);
+            await(()->client.snapshot().received==1,1200,"eco da origem correta aceito");
+        }
+    }
     public static void main(String[] args) throws Exception {
-        addressValidation(); realPair(); simulatedLink();
+        addressValidation(); workerOnly(); realPair(); wrongSource(); simulatedLink();
         System.out.println("NetworkDiagnosticRegression OK");
     }
 }

@@ -71,22 +71,38 @@ public final class NetworkDiagnostic implements AutoCloseable {
     }
 
     private static final class Session {
-        final DatagramSocket socket;
+        volatile DatagramSocket socket;
         final boolean host;
         final long startedNs = System.nanoTime();
         volatile boolean active = true;
         volatile Snapshot latest;
 
-        Session(DatagramSocket socket, boolean host, String peer) {
-            this.socket = socket; this.host = host;
+        Session(boolean host, String peer) {
+            this.host = host;
             latest = Snapshot.empty(true, host, peer);
         }
-        void finish(String error) {
-            socket.close();
+        synchronized boolean attachSocket(DatagramSocket opened) {
+            if (!active) { opened.close(); return false; }
+            socket = opened;
+            return true;
+        }
+        synchronized void publish(Snapshot value) {
+            if (active) latest=value;
+        }
+        synchronized void finish(String error) {
+            if (!active) return;
             active = false;
+            if (socket != null) socket.close();
             latest = latest.stopped(error);
         }
     }
+
+    // Permite verificar em testes que a criação e as operações do socket
+    // nunca acontecem na thread chamadora (UI Android / EDT Windows).
+    interface SocketFactory { DatagramSocket create() throws IOException; }
+    private final SocketFactory socketFactory;
+    public NetworkDiagnostic() { this(() -> new DatagramSocket(null)); }
+    NetworkDiagnostic(SocketFactory socketFactory) { this.socketFactory=socketFactory; }
 
     private volatile Session current;
     private volatile Snapshot stopped = Snapshot.empty(false, false, "");
@@ -98,41 +114,43 @@ public final class NetworkDiagnostic implements AutoCloseable {
 
     public synchronized void startHost() throws IOException {
         close();
-        DatagramSocket socket = new DatagramSocket(null);
-        try {
-            socket.bind(new InetSocketAddress(PORT));
-            configure(socket, 100);
-            launch(new Session(socket, true, ""), null);
-        } catch (IOException | RuntimeException e) {
-            socket.close();
-            throw e;
-        }
+        launch(new Session(true, ""), null);
     }
 
     /** Endereço IPv4 literal, sem DNS, sem tráfego a servidores externos. */
     public synchronized void startClient(String ipv4) throws IOException {
         InetAddress address = parseLanAddress(ipv4);
         close();
-        DatagramSocket socket = new DatagramSocket(null);
-        try {
-            socket.bind(new InetSocketAddress(0));
-            socket.connect(address, PORT);
-            configure(socket, 5);
-            launch(new Session(socket, false, address.getHostAddress()), address);
-        } catch (IOException | RuntimeException e) {
-            socket.close();
-            throw e;
-        }
+        launch(new Session(false, address.getHostAddress()), address);
+    }
+
+    static String errorDetail(Throwable error) {
+        String detail = error.getMessage();
+        String type = error.getClass().getSimpleName();
+        return detail == null || detail.trim().isEmpty() ? type : type + ": " + detail;
     }
 
     private void launch(Session session, InetAddress address) {
         Thread worker = new Thread(() -> {
-            String error = "";
+            String error = "", step = "abrir socket UDP";
             try {
-                if (session.host) hostLoop(session); else clientLoop(session, address);
+                if (!session.active) return;
+                DatagramSocket socket=socketFactory.create();
+                if (!session.attachSocket(socket)) return;
+                step = "vincular porta UDP";
+                socket.bind(new InetSocketAddress(session.host ? PORT : 0));
+                step = "configurar socket";
+                configure(socket, session.host ? 100 : 5);
+                step = session.host ? "receber/enviar eco UDP" : "enviar/receber sonda UDP";
+                // Nunca usar DatagramSocket.connect() na UI. O diagnóstico
+                // usa o mesmo caminho UDP não conectado do jogo; cada pacote
+                // é endereçado explicitamente e cada eco valida origem+nonce.
+                if (session.active) {
+                    if (session.host) hostLoop(session); else clientLoop(session, address);
+                }
             } catch (IOException | RuntimeException e) {
-                if (session.active) error = "Falha de rede: " +
-                        (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                if (session.active) error = (session.host ? "Servidor" : "Cliente")
+                        + " — " + step + ": " + errorDetail(e);
             } finally {
                 session.finish(error);
             }
@@ -142,7 +160,7 @@ public final class NetworkDiagnostic implements AutoCloseable {
         try {
             worker.start();
         } catch (RuntimeException e) {
-            session.finish("Não foi possível iniciar o teste.");
+            session.finish("Não foi possível iniciar a thread: " + errorDetail(e));
             throw e;
         }
     }
@@ -150,11 +168,15 @@ public final class NetworkDiagnostic implements AutoCloseable {
     @Override public synchronized void close() {
         Session session = current;
         if (session != null) {
-            session.active = false;
-            session.socket.close(); // desbloqueia receive() imediatamente
+            session.finish(session.latest.error); // fecha socket e desbloqueia receive
             stopped = session.latest.stopped(session.latest.error);
             current = null;
         }
+    }
+
+    public synchronized void reset() {
+        close();
+        stopped = Snapshot.empty(false, false, "");
     }
 
     private static void configure(DatagramSocket socket, int timeout) throws IOException {
@@ -289,7 +311,7 @@ public final class NetworkDiagnostic implements AutoCloseable {
             long now = System.nanoTime();
             stats.expire(now);
             if (now >= nextSnapshot) {
-                session.latest = stats.snapshot(session, now, peer);
+                session.publish(stats.snapshot(session, now, peer));
                 nextSnapshot = now + SNAPSHOT_NS;
             }
             if (now >= next) {
@@ -308,7 +330,8 @@ public final class NetworkDiagnostic implements AutoCloseable {
             try {
                 socket.receive(packet);
                 long receivedNs = System.nanoTime();
-                if (packet.getLength() != PROBE_BYTES) continue;
+                if (packet.getLength() != PROBE_BYTES || !host.equals(packet.getAddress())
+                        || packet.getPort() != PORT) continue;
                 in.clear();
                 if (!header(in, REPLY) || in.getLong() != nonce) continue;
                 stats.echo(in.getLong(), receivedNs);
@@ -378,7 +401,7 @@ public final class NetworkDiagnostic implements AutoCloseable {
         while (session.active) {
             long now = System.nanoTime();
             if (now >= nextSnapshot) {
-                session.latest = stats.snapshot(session, now);
+                session.publish(stats.snapshot(session, now));
                 nextSnapshot = now + SNAPSHOT_NS;
             }
             packet.setLength(rx.length);
