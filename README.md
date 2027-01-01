@@ -12,7 +12,9 @@ Baixe o APK assinado na [página da versão mais recente](https://github.com/brg
 
 ## Jogar no Windows
 
-Para Windows, compile o ZIP conforme o guia abaixo e extraia **smash-v3.8-windows-x64.zip** inteiro e abra **SMASH/SMASH.exe**.
+Baixe o ZIP para Windows x64 na [página da versão mais recente](https://github.com/brgsousa/smash/releases/latest)
+quando disponível ou compile o pacote conforme o guia abaixo. Extraia todo o
+conteúdo de **smash-v3.8-windows-x64.zip** e abra **SMASH/SMASH.exe**.
 Mantenha `smash.jar` e `runtime` junto ao executável. O jogo inclui o Java,
 abre em janela redimensionável e aceita um jogador por computador.
 
@@ -251,17 +253,19 @@ O arquivo da chave e as senhas **nunca** devem entrar no código-fonte, no
 release ou nos artefatos. Guarde uma cópia privada da keystore; o GitHub
 não permite recuperar o valor de um Actions Secret pela API.
 
-## Build Android pelo GitHub Actions
+## Builds Android e Windows pelo GitHub Actions
 
 No repositório, abra **Actions → Android - APK assinado → Run workflow**,
-escolha a branch `main` e execute. O workflow é somente manual, para não
-consumir minutos a cada push. Ele usa os Actions Secrets `SMASH_KEYSTORE_B64`
-e `SMASH_STORE_PASS`, assina com a mesma chave oficial e valida o certificado
-antes de disponibilizar o APK em **Artifacts** (retenção de 7 dias).
+escolha a branch `main` e execute. O disparo continua manual. Cada execução
+gera em paralelo o APK assinado e o ZIP portátil para Windows x64 com Java
+incluído. Os dois ficam disponíveis separadamente em **Artifacts** por 7 dias.
+Somente o build Android tem acesso aos segredos `SMASH_KEYSTORE_B64` e
+`SMASH_STORE_PASS`. Ele assina o APK com a chave oficial e valida o certificado.
 
-Para publicar uma nova versão em **Releases**, marque `publish_release`.
-O APK é compilado uma só vez, verificado e publicado com a tag da versão do
-código, sem substituir releases anteriores. A versão deve ser nova.
+Marque `publish_release` apenas para uma versão inédita. Após o sucesso dos
+dois builds, o workflow anexa o APK e o ZIP ao mesmo rascunho, confirma o
+envio dos dois arquivos e publica o release com a tag da versão do código.
+Os releases anteriores são preservados.
 O APK compilado localmente com a mesma chave tem a mesma identidade de assinatura.
 
 ## Gráficos 3D
