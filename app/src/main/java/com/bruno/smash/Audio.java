@@ -27,7 +27,7 @@ public class Audio {
     private final float[] streamGains=new float[128];
     private int nextStream;
     public volatile boolean muted = false;
-    private final int[] sfx = new int[Game.EV_COMBO+1]; // indexado pelo codigo de evento do Game
+    private final int[] sfx = new int[Game.EV_PICKUP_SLOW+1]; // indexado pelo codigo de evento do Game
     private int clickId;
 
     public Audio(Context ctx) {
@@ -66,6 +66,8 @@ public class Audio {
         sfx[Game.EV_BLINK] = pool.load(ctx, R.raw.sfx_blink, 1);
         sfx[Game.EV_DRAIN] = pool.load(ctx, R.raw.sfx_drain, 1);
         sfx[Game.EV_COMBO] = pool.load(ctx, R.raw.sfx_combo, 1);
+        sfx[Game.EV_PICKUP_LIGHTNING]=sfx[Game.EV_TESLA];
+        sfx[Game.EV_PICKUP_SLOW]=sfx[Game.EV_EMP];
     }
 
     public synchronized void playEvent(int code) {

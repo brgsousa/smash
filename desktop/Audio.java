@@ -11,7 +11,7 @@ import java.util.Random;
 class Audio {
     volatile boolean muted;
     private boolean musicActive, unavailable;
-    private final Clip[] clips = new Clip[Game.EV_COMBO+1];
+    private final Clip[] clips = new Clip[Game.EV_PICKUP_SLOW+1];
     private Clip music;
     private boolean musicLoop;
     private final Rotation rotation;
@@ -50,7 +50,7 @@ class Audio {
         rotation=new Rotation(tracks,new Random());
         String[] names = {"click","batida","explosao","serra","turbo","martelo","onda",
             "missil","mina","tesla","emp",null,"contagem","vai","vitoria","explosao",
-            "pickup_health","pickup_shield","vortex","fortress","blink","drain","combo"};
+            "pickup_health","pickup_shield","vortex","fortress","blink","drain","combo","tesla",null,"emp"};
         for (int i=0;i<names.length;i++) if (names[i]!=null) clips[i] = load("sfx_"+names[i]);
     }
     private Clip load(String name) {

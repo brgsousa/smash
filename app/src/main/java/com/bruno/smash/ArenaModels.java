@@ -20,7 +20,7 @@ public final class ArenaModels {
     private static final float[][] HAMMER = new float[4][];
     private static final float[][] WRECK = new float[16][];
     private static float[] ARENA, PROJECTILE;
-    private static final float[][] MINES = new float[4][], POWERUPS = new float[2][];
+    private static final float[][] MINES = new float[4][], POWERUPS = new float[4][];
 
     public static synchronized float[] robot(int type, int slot) {
         int i = Math.max(0, Math.min(3, type)) * 4 + Math.max(0, Math.min(3, slot));
@@ -55,16 +55,18 @@ public final class ArenaModels {
         return MINES[iSlot];
     }
     public static synchronized float[] powerup(int type) {
-        int i=Math.max(0,Math.min(1,type));
+        int i=Math.max(0,Math.min(3,type));
         if(POWERUPS[i]==null) {
             Mesh m=new Mesh();
-            int col=i==0?0xf95467:0x57c9ff, light=i==0?0xffb9c7:0xbbf4ff;
+            int col=i==0?0xf95467:i==1?0x57c9ff:i==2?0xffd552:0xb393ff, light=i==0?0xffb9c7:i==1?0xbbf4ff:i==2?0xfff2b2:0xe7dbff;
             m.cylinder(1,0,4,0,26,7,16,BLACK,GUNMETAL);
             m.ring(0,0,8.1f,22,29,24,col,0,360);
             float[][] symbol=i==0?new float[][]{
                 {0,-10},{-10,-20},{-20,-16},{-23,-7},{-18,3},{0,20},
                 {18,3},{23,-7},{20,-16},{10,-20}
-            }:new float[][]{{-18,-17},{0,-21},{18,-17},{16,5},{9,15},{0,22},{-9,15},{-16,5}};
+            }:i==1?new float[][]{{-18,-17},{0,-21},{18,-17},{16,5},{9,15},{0,22},{-9,15},{-16,5}}:
+                i==2?new float[][]{{3,-23},{-16,4},{-3,4},{-8,24},{17,-5},{4,-5}}:
+                new float[][]{{-17,-19},{17,-19},{17,-13},{6,0},{17,13},{17,19},{-17,19},{-17,13},{-6,0},{-17,-13}};
             m.profile(symbol,10,21,2,mix(col,BLACK,.28f),light);
             POWERUPS[i]=m.array();
         }

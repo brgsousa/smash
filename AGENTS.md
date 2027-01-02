@@ -3,7 +3,7 @@
 Jogo para Android e Windows x64 de combate de robôs em arena, visão de cima estilo GTA 2,
 multiplayer na LAN (Wi-Fi local), até 4 jogadores. Java puro, sem AndroidX,
 sem bibliotecas externas. Pacote `com.bruno.smash`, minSdk 24, targetSdk 34,
-landscape tela cheia. Versão atual: **3.8** (versionCode 29).
+landscape tela cheia. Versão atual: **3.9** (versionCode 30).
 
 ## Estrutura
 - Android e PC compilam os mesmos Game, Net, NetworkDiagnostic, Score, Nickname e MainActivity.
@@ -28,7 +28,8 @@ landscape tela cheia. Versão atual: **3.8** (versionCode 29).
 - **Textos de interface em português sempre com acentuação correta.**
 - Na melhor de 3, o líder isolado com 2+ vitórias é campeão. Se o mesmo
   jogador vencer os dois primeiros rounds, a partida termina por 2 a 0.
-  Sem campeão, jogue outro round. O último sobrevivente vence o round.
+  Na melhor de 5, requer líder isolado com 3+ vitórias. Sem campeão, jogue outro round. O último sobrevivente vence o round.
+- Multiplayer exige dois humanos conectados inclusive com preenchimento por IA. Bots têm o dobro de HP. Power-ups: raio global (12 de dano base aos demais), lentidão global (50% por 4 s aos demais), cura e escudo; percepção individual de 0–2 s por bot e item.
 - Multiplayer exige **mesma versão** em todos os celulares (handshake recusa
   versão diferente). Ao lançar versão nova, suba `versionCode`/`versionName`
   em `app/build.gradle` e `Game.java`. O script deriva os metadados.
@@ -47,7 +48,7 @@ landscape tela cheia. Versão atual: **3.8** (versionCode 29).
 - No Linux, `./build-windows.sh` gera o ZIP portátil para Windows com JRE.
   A opção `--jar` permite testar o desktop só com JDK 17+. Veja README.md.
 - VS Code: `Ctrl+Shift+B` executa `bash ./build-manual.sh` no Linux e gera
-  `smash-v3.8.apk` assinado com a chave oficial do Smash. Requer JDK 17+, `zip`
+  `smash-v3.9.apk` assinado com a chave oficial do Smash. Requer JDK 17+, `zip`
   e Android SDK (Build Tools 34.0.0 e plataforma Android 34).
 - Para releases Android, use **GitHub Actions: Android - APK assinado**, disparo
   manual na main; `publish_release=true` somente para versão inédita. Não acione

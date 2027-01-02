@@ -84,6 +84,7 @@ public class DesktopRegression {
             click(.86,.778,1);
             check(room.obstaclesEnabled && room.powerupsEnabled && room.fillBots && room.comboEnabled,"opções independentes da sala LAN");
             check(room.playerCount()==1,"bots não ocupam vagas no lobby");
+            click(.875,.9,1);check(room.bestOf==5,"host escolhe melhor de 5");
             var netField = MainActivity.class.getDeclaredField("net");
             netField.setAccessible(true);
             Net net = (Net)netField.get(app);
@@ -92,12 +93,12 @@ public class DesktopRegression {
             buttonField.setAccessible(true);
             java.util.List<?> lobbyButtons = (java.util.List<?>)buttonField.get(panel);
             check(!lobbyButtons.contains("obstaculos") && !lobbyButtons.contains("powerups")
-                && !lobbyButtons.contains("preencherBots") && !lobbyButtons.contains("combo"),"opções do host somente leitura para cliente");
+                && !lobbyButtons.contains("preencherBots") && !lobbyButtons.contains("combo") && !lobbyButtons.contains("bestOf"),"opções do host somente leitura para cliente");
             net.isHost=true;
             room.addPlayer("Convidado",3,false).ready=true;
             render("prontos");
             click(.5,.908,1);
-            check(room.phase==Game.PH_COUNTDOWN && !room.obstacles.isEmpty(),"pular preparação");
+            check(room.phase==Game.PH_COUNTDOWN && room.bestOf==5 && !room.obstacles.isEmpty(),"pular preparação");
             check(room.playerCount()==4 && room.powerupsEnabled && room.comboEnabled && room.players[2].ai && room.players[3].ai,
                 "preencher vagas ao começar");
             render("largada");
@@ -111,8 +112,8 @@ public class DesktopRegression {
             click(.62,.778,1);
             render("lobby-solo-bots");
             click(.5,.908,1);
-            check(solo.phase==Game.PH_COUNTDOWN && solo.playerCount()==4 && solo.connectedHumans()==1,
-                "host sozinho pode iniciar com bots");
+            check(solo.phase==Game.PH_LOBBY && solo.playerCount()==1 && solo.connectedHumans()==1,
+                "host sozinho não pode iniciar mesmo com bots");
             app.back();
             render(null);
             click(.5,.73,1);
@@ -129,19 +130,20 @@ public class DesktopRegression {
             check(!(boolean)get("trainObstacles") && (boolean)get("trainPowerups")
                 && get("trainDifficulty") == Game.BotDifficulty.MEDIUM,
                 "interruptor separado da dificuldade");
-            click(.39,.765,1);
+            click(.30,.765,1);
             render("treino-facil");
             check(get("trainDifficulty") == Game.BotDifficulty.EASY && !(boolean)get("trainObstacles"),
                 "selecionar fácil sem alterar obstáculos");
             click(.38,.665,1);
-            click(.844,.765,1);
+            click(.65,.765,1);
+            click(.86,.765,1); // melhor de 5
             render("treino-dificil");
             click(.375,.35,1);
             render(null);
             click(.5,.905,1);
             Game game=(Game)get("game");
             check(game.training && game.robots[0].type==1,"treino com martelo");
-            check(game.playerCount()==3 && game.botDifficulty==Game.BotDifficulty.HARD
+            check(game.playerCount()==3 && game.bestOf==5 && game.botDifficulty==Game.BotDifficulty.HARD
                 && game.obstaclesEnabled && !game.obstacles.isEmpty() && game.powerupsEnabled && game.comboEnabled,"opções aplicadas ao treino");
             var rematch = MainActivity.class.getDeclaredMethod("rematchToLobby");
             rematch.setAccessible(true);
@@ -150,7 +152,7 @@ public class DesktopRegression {
             check(get("trainDifficulty") == Game.BotDifficulty.HARD && (boolean)get("trainObstacles")
                 && (boolean)get("trainPowerups") && (boolean)get("trainCombo"), "revanche mantém opções");
             click(.38,.665,1);
-            click(.6165,.765,1);
+            click(.47,.765,1);
             click(.86,.665,1);
             render(null);
             click(.5,.905,1);

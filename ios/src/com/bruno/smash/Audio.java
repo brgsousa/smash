@@ -76,7 +76,7 @@ class Audio {
     }
     private final String[] soundsByCode={"click","batida","explosao","serra","turbo","martelo",
         "onda","missil","mina","tesla","emp",null,"contagem","vai","vitoria","explosao",
-        "pickup_health","pickup_shield","vortex","fortress","blink","drain","combo"};
+        "pickup_health","pickup_shield","vortex","fortress","blink","drain","combo","tesla",null,"emp"};
     Audio(Platform app){}
     private native void play(String key,float level) /*-[
         dispatch_async(dispatch_get_main_queue(),^{

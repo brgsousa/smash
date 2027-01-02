@@ -33,11 +33,11 @@ public class LanRegression extends Regression {
             await(() -> guest.mySlot==1 && a.playerCount()==2,"entrada");
             synchronized (lock) {
                 a.obstaclesEnabled = true;
-                a.powerupsEnabled = true; a.fillBots = true;
+                a.powerupsEnabled = true; a.fillBots = true;a.bestOf=5;
                 a.startPreparation();
                 host.broadcastLobby();
             }
-            await(() -> b.phase==Game.PH_PREP && b.obstaclesEnabled && b.powerupsEnabled && b.fillBots,"preparação e opções");
+            await(() -> b.phase==Game.PH_PREP && b.obstaclesEnabled && b.powerupsEnabled && b.fillBots && b.bestOf==5,"preparação e opções");
             synchronized(lock){if(a.playerCount()!=2)throw new AssertionError("vagas abertas até início");}
             synchronized (lock) { guest.sendSet(3,true); }
             await(() -> a.players[1].type==3 && a.players[1].ready,"aceite");
@@ -52,7 +52,7 @@ public class LanRegression extends Regression {
             await(() -> b.phase==Game.PH_COUNTDOWN && "teste".equals(b.matchId),"estado");
             await(() -> b.startedReady && !b.obstacles.isEmpty() && b.obstacles.size()==a.obstacles.size(),"pista");
             await(() -> b.playerCount()==4 && b.players[2].ai && b.players[3].ai
-                && b.robots[2]!=null && b.robots[3]!=null && b.humanPlayerCount()==2 && b.rankedMatch,"bots sincronizados sem LOBBY");
+                && b.robots[2]!=null && b.robots[3]!=null && b.humanPlayerCount()==2 && b.rankedMatch && b.bestOf==5 && b.robots[2].maxHp==2*Game.TYPE_HP[b.robots[2].type],"bots sincronizados sem LOBBY");
 
             synchronized (lock) {
                 for (int i=0; i<a.obstacles.size(); i++) {
@@ -76,7 +76,11 @@ public class LanRegression extends Regression {
                 && b.powerups.get(0).x==850 && Math.abs(b.powerups.get(0).life-3.421f)<.001f
                 && Math.abs(b.robots[1].pickupShield-12.5f)<.01f
                 && Math.abs(b.robots[1].pickupShieldTime-4.125f)<.001f,"power-up e escudo sincronizados");
-            synchronized(lock){a.powerups.clear();a.robots[1].pickupShield=0;a.robots[1].pickupShieldTime=0;host.broadcastState();}
+            synchronized(lock){a.powerups.clear();a.powerups.add(new Game.Powerup(Game.Powerup.LIGHTNING,900,500,4f));a.robots[1].slowTime=3.75f;host.broadcastState();}
+            await(()->b.powerups.size()==1 && b.powerups.get(0).type==Game.Powerup.LIGHTNING && b.robots[1].slowTime==3.75f,"raio e lentidão sincronizados");
+            synchronized(lock){a.powerups.clear();a.powerups.add(new Game.Powerup(Game.Powerup.SLOW,900,500,4f));host.broadcastState();}
+            await(()->b.powerups.size()==1 && b.powerups.get(0).type==Game.Powerup.SLOW,"novo item de lentidão sincronizado");
+            synchronized(lock){a.powerups.clear();a.robots[1].slowTime=0;a.robots[1].pickupShield=0;a.robots[1].pickupShieldTime=0;host.broadcastState();}
             await(() -> b.powerups.isEmpty() && b.robots[1].pickupShield==0,"coleta/expiração sincronizada");
             synchronized (lock) { guest.sendInput(1,0,true,false,true); }
             await(() -> host.allClientsEntered() && a.robots[1].jx==1 && !a.robots[1].wantP1 && !a.robots[1].wantP3 && b.robots[1].cd3==9,"direcional na contagem sem enfileirar poderes");
@@ -97,10 +101,12 @@ public class LanRegression extends Regression {
                 a.phase=Game.PH_COUNTDOWN;a.phaseTimer=3.6f;
                 finishRound(a, 1);
                 finishRound(a, 1);
+                if(a.phase!=Game.PH_COUNTDOWN)throw new AssertionError("MD5 não acaba com duas vitórias");
+                finishRound(a, 1);
                 host.broadcastState();
             }
-            await(() -> b.phase == Game.PH_MATCH_END && b.round == 2 && b.champion == 1
-                    && b.players[1].wins == 2 && b.players[0].wins == 0, "cliente recebe o 2 a 0");
+            await(() -> b.phase == Game.PH_MATCH_END && b.round == 3 && b.champion == 1
+                    && b.players[1].wins == 3 && b.players[0].wins == 0, "cliente recebe o 3 a 0");
             synchronized (lock) {
                 sb.awardChampion(b.matchId,"b","Convidado",System.currentTimeMillis());
                 guest.sendScoreTable();

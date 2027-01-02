@@ -754,7 +754,7 @@ public class Net {
         appendFixed(sb,game.phaseTimer,2)
             .append(",").append(game.obstaclesEnabled ? 1 : 0)
             .append(",").append(game.powerupsEnabled ? 1 : 0).append(",").append(game.fillBots ? 1 : 0)
-            .append(",").append(game.comboEnabled ? 1 : 0);
+            .append(",").append(game.comboEnabled ? 1 : 0).append(",").append(game.bestOf);
         for (int i = 0; i < Game.MAX_PLAYERS; i++) {
             Game.Player p = game.players[i];
             if (p == null) continue;
@@ -811,7 +811,7 @@ public class Net {
             appendFixed(sb,r.cd3,1).append(",");
             appendFixed(sb,r.cd4,1).append(",");
             appendFixed(sb,r.vx,1).append(",");
-            appendFixed(sb,r.vy,1);
+            appendFixed(sb,r.vy,1).append(",").append(Math.round(r.slowTime*1000));
         }
         sb.append("|");
         first = true;
@@ -847,7 +847,7 @@ public class Net {
               .append(",").append(Math.round(o.timer * 1000));
         sb.append("|").append(game.startedReady ? 1 : 0);
         sb.append("|").append(game.powerupsEnabled ? 1 : 0).append(",").append(game.fillBots ? 1 : 0)
-            .append(",").append(game.rankedMatch ? 1 : 0).append(",").append(game.comboEnabled ? 1 : 0);
+            .append(",").append(game.rankedMatch ? 1 : 0).append(",").append(game.comboEnabled ? 1 : 0).append(",").append(game.bestOf);
         sb.append("|");
         first = true;
         for (Game.Powerup item : game.powerups) {
@@ -1138,6 +1138,7 @@ public class Net {
             game.powerupsEnabled = cab.length > 3 && cab[3].equals("1");
             game.fillBots = cab.length > 4 && cab[4].equals("1");
             game.comboEnabled = cab.length > 5 && cab[5].equals("1");
+            game.bestOf = cab.length>6?Game.normalizeBestOf(parseInt(cab[6])):3;
         }
         boolean[] seen = new boolean[Game.MAX_PLAYERS];
         for (int i = 1; i < head.length; i++) {
@@ -1175,12 +1176,14 @@ public class Net {
         game.roundWinner = parseInt(f[5]);
         game.champion = parseInt(f[6]);
         game.comboEnabled = false;
+        game.bestOf=3;
         if (f.length > 16) {
             String[] options=f[16].split(",",-1);
             game.powerupsEnabled=options.length>0 && options[0].equals("1");
             game.fillBots=options.length>1 && options[1].equals("1");
             game.rankedMatch=options.length>2 && options[2].equals("1");
             game.comboEnabled=options.length>3 && options[3].equals("1");
+            game.bestOf=options.length>4?Game.normalizeBestOf(parseInt(options[4])):3;
         }
         if (f.length > 18) {
             boolean[] bots = new boolean[Game.MAX_PLAYERS];
@@ -1234,6 +1237,7 @@ public class Net {
                 r.cd4=comboCd;
                 r.vx = c.length > 18 ? finiteFloat(c[18]) : 0f;
                 r.vy = c.length > 19 ? finiteFloat(c[19]) : 0f;
+                r.slowTime=c.length>20?Math.min(Game.Powerup.SLOW_SECONDS,Math.max(0,parseInt(c[20])/1000f)):0f;
                 if (!r.alive) { r.vx = r.vy = 0; }
                 if (snap) { r.rx=r.x;r.ry=r.y;r.rangle=r.angle; r.resetVisualPrediction=true; }
             }
@@ -1288,7 +1292,7 @@ public class Net {
                 if(fields.length!=4 || game.powerups.size()>=4) continue;
                 int type=parseInt(fields[0]);
                 float x=parseFloat(fields[1]), y=parseFloat(fields[2]), life=parseInt(fields[3])/1000f;
-                if((type==Game.Powerup.HEALTH || type==Game.Powerup.SHIELD) && Float.isFinite(x) && Float.isFinite(y)
+                if((type>=0 && type<Game.Powerup.TYPES) && Float.isFinite(x) && Float.isFinite(y)
                     && x>=Game.WALL && x<=Game.ARENA_W-Game.WALL && y>=Game.WALL && y<=Game.ARENA_H-Game.WALL && life>0)
                     game.powerups.add(new Game.Powerup(type,x,y,life));
             }
