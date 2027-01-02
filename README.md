@@ -4,7 +4,7 @@ Combate de robôs com visão de cima para Android 7.0 ou superior e Windows 10/1
 Treine contra a IA ou jogue com 2 a 4 pessoas na mesma rede local. Todos os dispositivos
 precisam usar a **mesma versão** do jogo.
 
-**Versão 3.8** · `versionCode 29` · `com.bruno.smash` · minSdk 24 · targetSdk 34
+**Versão 3.9** · `versionCode 30` · `com.bruno.smash` · minSdk 24 · targetSdk 34
 
 ## Baixar para Android
 
@@ -14,7 +14,7 @@ Baixe o APK assinado na [página da versão mais recente](https://github.com/brg
 
 Baixe o ZIP para Windows x64 na [página da versão mais recente](https://github.com/brgsousa/smash/releases/latest)
 quando disponível ou compile o pacote conforme o guia abaixo. Extraia todo o
-conteúdo de **smash-v3.8-windows-x64.zip** e abra **SMASH/SMASH.exe**.
+conteúdo de **smash-v3.9-windows-x64.zip** e abra **SMASH/SMASH.exe**.
 Mantenha `smash.jar` e `runtime` junto ao executável. O jogo inclui o Java,
 abre em janela redimensionável e aceita um jogador por computador.
 
@@ -43,18 +43,19 @@ PC e celular têm identidades distintas na mesma classificação.
    PROCURAR e a lista mostra as salas encontradas (nome do host, jogadores, versão).
    Versão diferente é recusada com mensagem nos dois lados. Máximo de 4 jogadores.
 3. **Lobby** — Cada jogador escolhe um robô e os convidados tocam em PRONTO.
-   O host pode desligar **obstáculos** e **power-ups** (ambos ligados por padrão), preencher vagas com bots e ativar o **COMBO** (desligado por padrão).
-   Esse botão confirma o host. Se todos já estiverem prontos, a contagem começa
+   O host pode desligar **obstáculos** e **power-ups** (ambos ligados por padrão), preencher vagas com bots (mínimo de dois humanos conectados) e ativar o **COMBO** (desligado por padrão).
+   Escolha **melhor de 3** ou **melhor de 5** no cartão PARTIDA. O botão INICIAR confirma o host. Se todos já estiverem prontos, a contagem começa
    imediatamente com o aviso **TODOS PRONTOS!**. Caso contrário, há até 15 s
    para aceitar. Trocar de robô durante a preparação exige novo aceite.
    O host pode cancelar a preparação. Ao fim do prazo, todos entram com o robô escolhido.
    No **treino**, escolha de 1 a 3 bots, ligue ou desligue obstáculos, power-ups e COMBO e selecione
-   FÁCIL, MÉDIO (IA da v1.8, padrão) ou DIFÍCIL. As opções ficam mantidas nas revanches.
+   FÁCIL, MÉDIO (IA da v1.8, padrão) ou DIFÍCIL e o formato melhor de 3/5. As opções ficam mantidas nas revanches.
    No menu principal, **SAIR DO JOGO** encerra o aplicativo no Android e Windows.
 4. **Partida** — Na melhor de 3, quem vence os dois primeiros rounds é campeão
    por **2 a 0**. Se ficar 1 a 1, a partida segue para o terceiro round.
    Se ainda não houver um líder isolado com pelo menos duas vitórias, há rounds
-   extras. O último sobrevivente vence o round. Se todos explodirem juntos,
+   extras. Na melhor de 5, são necessárias três vitórias; em caso de empate,
+   também há rounds extras. O último sobrevivente vence o round. Se todos explodirem juntos,
    o round termina empatado e ninguém pontua.
 5. **Controles**: joystick virtual à esquerda (arraste para dirigir); três botões de
    poder à direita, com recarga (cooldown) visível. Se o COMBO estiver ativado, aparece um quarto botão, roxo, que aciona os três poderes com sua própria recarga de 26 s; no PC, use U. Em telas grandes, o joystick e os botões ficam proporcionalmente menores. Durante a contagem, o direcional já pode ser mantido na direção desejada. Os robôs ficam imóveis e os poderes bloqueados até o início da luta. Bater nos outros tira vida conforme
@@ -71,6 +72,10 @@ Vitórias em rounds e treinos contra a IA não somam pontos.
 | MARTELO | 150 | Martelada vertical frontal (48 de dano, exige precisão) | Onda de choque (empurra todos perto) | FORTALEZA: reduz 65% dos danos por 3,5 s (14 s) |
 | LANÇADOR | 105 | Míssil teleguiado | Mina terrestre (até 3, explode ao encostar) | SALTO: teletransporte para um ponto livre à frente (11 s) |
 | TESLA | 110 | Arco elétrico em cadeia (até 3 robôs) | Pulso EMP (atordoa perto + escudo) | DRENO: absorve até 16 HP de um adversário próximo (14 s) |
+
+Os bots têm o dobro de HP do chassis em qualquer nível, inclusive no multiplayer. Cada bot demora aleatoriamente de 0 a 2 s para perceber cada power-up que surge.
+
+Power-ups: coração (+18 HP), escudo temporário (18 HP, absorve 55% do dano), raio (12 HP de dano base em todos os outros robôs vivos; respeita escudos) e lentidão (velocidade e aceleração reduzidas em 50% durante 4 s para todos os outros robôs vivos). Os quatro tipos aparecem aleatoriamente longe dos jogadores e desaparecem em 6 s se não coletados.
 
 No treino DIFÍCIL, os bots tomam decisões mais rápidas, atacam com mais precisão e contornam as rodas de espinhos, antecipando sua inércia.
 
@@ -215,7 +220,7 @@ Com JDK 21, se o D8 do Build Tools 34 falhar, use o Build Tools 36.1.0:
 ANDROID_BUILD_TOOLS_VERSION=36.1.0 bash ./build-manual.sh
 ```
 
-O script verifica a assinatura e gera `smash-v3.8.apk`
+O script verifica a assinatura e gera `smash-v3.9.apk`
 na raiz. Para configurar o editor, veja o [guia do VS Code](README-VSCODE.md).
 
 **Para manter o nickname e a pontuação**, atualize o jogo por cima da instalação
@@ -382,6 +387,7 @@ de Canvas usadas pelas telas compartilhadas. O lançador nativo fica em `desktop
 
 ## Histórico de versões
 
+- **v3.9** (versionCode 30, 02/01/2027) — Multiplayer exige pelo menos dois humanos conectados, inclusive com preenchimento por bots. Bots têm o dobro de HP, cada um percebe power-ups com atraso aleatório independente de 0–2 s; melhor de 3/5 no treino e no lobby; novos itens de raio global (12 de dano base) e lentidão global (50% por 4 s), excluindo o coletor.
 - **v3.8** (versionCode 29, 29/12/2026) — Corrige início do cliente de diagnóstico LAN no Android: criação, bind, envio e recepção em thread de rede, UDP não conectado com filtro explícito de origem/nonce e erros com etapa/classe.
 - **v3.7** (versionCode 28, 29/12/2026) — Configurações: volumes independentes, gráficos simples/avançados, diagnóstico LAN UDP e atualização movida para o submenu.
 - **v3.6** (versionCode 27, 27/12/2026) — Modo Wi-Fi de baixa latência Android durante LAN, eco UDP independente de desenho, fila de comandos no anfitrião limitada, métrica HOST separada e previsão local contínua.
@@ -558,7 +564,7 @@ Pedido do Bruno: contador de partidas vencidas, só em multiplayer com pessoas.
   instalado e não pede permissão invasiva. **Reinstalar o jogo gera um ID novo**
   (o vínculo com os pontos antigos se perde; os outros celulares mantêm a
   entrada antiga na tabela deles).
-- **Quando soma**: vencer uma **partida completa** (campeão do melhor de 3) em
+- **Quando soma**: vencer uma **partida completa** (campeão da melhor de 3 ou 5) em
   multiplayer LAN com 2+ pessoas = **+1** no celular do campeão. Começa em 0 e
   acumula (1, 2, 3, 4...). Round não conta. **Treino contra IA não conta nada**
   e bots nunca entram na tabela.
@@ -618,7 +624,7 @@ vitória(s), LANÇADOR, MÍSSIL, VOCÊ, VERSÃO etc.), com compilação UTF-8 co
 
 - Compilação limpa e assinatura verificada; manifest/permissões conferidos
   (INTERNET, ACCESS_NETWORK_STATE, ACCESS_WIFI_STATE, CHANGE_WIFI_MULTICAST_STATE).
-- Teste headless das regras de campeão (melhor de 3 + desempates) e simulação de
+- Teste headless das regras de campeão (melhor de 3/5 + desempates) e simulação de
   partidas completas IA × IA (4 robôs): partidas terminam em ~3 rounds, ~70 s simulados.
 - v1.1: 300 partidas headless (2–4 robôs, todos os tipos, humano aleatório em metade)
   sem exceção/NaN antes e depois da correção; estresse de concorrência reproduziu o

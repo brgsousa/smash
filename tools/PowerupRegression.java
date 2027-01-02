@@ -61,7 +61,7 @@ public final class PowerupRegression {
         seed(g, 19710428L);
         Set<Integer> kinds = new HashSet<>();
         Set<Integer> delays = new HashSet<>();
-        for (int n = 0; n < 15; n++) {
+        for (int n = 0; n < 64; n++) {
             g.startRound();
             g.phase = Game.PH_FIGHT;
             g.obstacles.clear();
@@ -99,8 +99,8 @@ public final class PowerupRegression {
             tick(g,2);
             check(g.powerups.isEmpty(),"item não coletado desaparece");
         }
-        check(kinds.contains(Game.Powerup.HEALTH)&&kinds.contains(Game.Powerup.SHIELD),
-            "ambos os tipos sorteados");
+        check(kinds.size()==Game.Powerup.TYPES,
+            "quatro tipos sorteados");
         check(delays.size()>3,"intervalos variam");
     }
 

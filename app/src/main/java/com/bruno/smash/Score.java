@@ -15,7 +15,7 @@ import java.util.Set;
  * Cada celular tem um ID único de instalação (UUID gerado na primeira
  * abertura e guardado internamente; nunca aparece na tela). A tabela guarda,
  * por ID: nickname mais recente, total de partidas vencidas (campeão do
- * melhor de 3 em multiplayer com pessoas) e carimbo de atualização.
+ * melhor de 3 ou 5 em multiplayer com pessoas) e carimbo de atualização.
  *
  * Sincronização: ao se encontrarem no lobby/partida, os celulares trocam as
  * tabelas e fazem merge — para cada ID vale o MAIOR número de vitórias

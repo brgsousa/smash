@@ -67,7 +67,7 @@ public class VfxRegression {
         tick(0);
         for(Game.Robot r:g.robots)if(r!=null){
             r.sawTime=r.shieldTime=r.stunTime=r.hitFlash=0;
-            r.pickupShield=r.pickupShieldTime=0;
+            r.pickupShield=r.pickupShieldTime=r.slowTime=0;
         }
         check(list("particles").isEmpty()&&list("pulses").isEmpty(),"round reset");
     }
@@ -122,6 +122,16 @@ public class VfxRegression {
             event(Game.EV_PICKUP_SHIELD,470,280,18,0);tick(.09f);
             changed(baseline,render("vfx-impact-explosion"),"Impact explosion pickups");
 
+            reset();
+            g.powerups.add(new Game.Powerup(Game.Powerup.LIGHTNING,780,450,5f));
+            g.powerups.add(new Game.Powerup(Game.Powerup.SLOW,950,450,5f));
+            event(Game.EV_PICKUP_LIGHTNING,470,280,0,0);
+            event(Game.EV_LIGHTNING_STRIKE,1080,280,0,1);
+            event(Game.EV_LIGHTNING_STRIKE,470,690,0,2);
+            event(Game.EV_PICKUP_SLOW,1080,690,4,3);
+            g.robots[1].slowTime=g.robots[2].slowTime=3.5f;
+            tick(.12f);changed(baseline,render("vfx-novos-powerups"),"Raio global e lentidão");
+            g.powerups.clear();
             reset();
             double quiet=benchFrames(45);
             field(surface.getClass(),"lowFxDetail").setBoolean(surface,false);

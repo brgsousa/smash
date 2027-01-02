@@ -26,7 +26,7 @@ public class ArenaRegression {
         }
         for(int slot=0;slot<4;slot++) mesh(ArenaModels.mine(slot),500,"mina");
         mesh(ArenaModels.projectile(),400,"projétil");
-        for(int i=0;i<2;i++) mesh(ArenaModels.powerup(i),400,"power-up");
+        for(int i=0;i<4;i++) mesh(ArenaModels.powerup(i),400,"power-up");
         Game g=new Game();g.training=true;g.obstaclesEnabled=true;
         g.addPlayer("A",0,false);g.addPlayer("B",1,true);g.startMatch();
         g.powerups.add(new Game.Powerup(0,800,500,4));
